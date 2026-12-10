@@ -91,12 +91,12 @@ export function makeGloveArm({ pole = 0.019, sleeveLen = 0.42, coat = 0x4e5f45 }
   // the pole (-X) and tucks its tip back in toward the palm on the +Z side.
   const fingers = [[0.033, 0.0128], [0.0105, 0.0132], [-0.012, 0.0128], [-0.032, 0.0112]];   // [height on the pole, thickness]
   for (const [y, r] of fingers) {
-    const R = pole + r * 0.95, pts = [];
+    const R = pole + r * 0.82, pts = [];                     // tight wrap: fingers hug the handle
     for (let k = 0; k <= 8; k++) {
-      const a = -0.42 * Math.PI - k / 8 * 1.3 * Math.PI;       // from the knuckle (+X, -Z side) round the front (-X) to the tip (+Z side)
-      pts.push([Math.cos(a) * R * (k === 0 ? 1.3 : 1), y - k * 0.0008, Math.sin(a) * R]);
+      const a = -0.36 * Math.PI - k / 8 * 1.2 * Math.PI;       // from the knuckle (+X, -Z side) round the front (-X) to the tip (+Z side)
+      pts.push([Math.cos(a) * R * (k === 0 ? 1.08 : 1), y - k * 0.0008, Math.sin(a) * R]);
     }
-    pts.unshift([0.04, y + 0.002, -0.022]);                      // knuckle joint on the back of the hand
+    pts.unshift([0.024, y + 0.001, -0.017]);                       // knuckle joint on the back of the hand (short: user 2026-12-10)
     root.add(tube(pts, r * 1.05, glove, r * 0.9));
   }
   // palm + back of the hand: a rounded block on the +X side
