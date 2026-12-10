@@ -152,6 +152,8 @@ export function updateNpc(game, f, dt) {
       const ic = ai.goal;
       if (!ic || !ic.available || f.icicle) { ai.mode = 'gather'; break; }
       const dx = ic.pos.x - f.pos.x, dz = ic.pos.z - f.pos.z, d = Math.hypot(dx, dz);
+      const via = game.world.nav && game.world.nav(f.pos, ic.pos);
+      if (via && via.via) { const vx = via.x - f.pos.x, vz = via.z - f.pos.z, vd = Math.hypot(vx, vz) || 1; wx = vx / vd; wz = vz / vd; ai.wantYaw = yawTo(vx, vz); break; }
       if (d > 0.9) { wx = dx / d; wz = dz / d; ai.wantYaw = yawTo(dx, dz); break; }
       const dy = ic.pos.y - f.eye;
       ai.wantYaw = yawTo(dx, dz); ai.wantPitch = Math.atan2(dy, Math.max(0.05, d));
@@ -187,8 +189,9 @@ export function updateNpc(game, f, dt) {
         }
         goal = ai.wander;
       }
+      if (game.world.nav) goal = game.world.nav(f.pos, goal);        // maps with walls in rings: go round by the gates
       const dx = goal.x - f.pos.x, dz = goal.z - f.pos.z, d = Math.hypot(dx, dz) || 1;
-      if (d > 1.5) { wx = dx / d; wz = dz / d; }
+      if (d > 1.5 || goal.via) { wx = dx / d; wz = dz / d; }
       else if (t) ai.lastSeen = null;
       if (f.slot === 2) game.selectSlot(f, f.snow ? 0 : 1);
     }

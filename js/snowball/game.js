@@ -93,7 +93,8 @@ class Particles {
       this.life[i] -= dt;
       this.vel[j + 1] -= 9 * dt;
       this.pos[j] += this.vel[j] * dt; this.pos[j + 1] += this.vel[j + 1] * dt; this.pos[j + 2] += this.vel[j + 2] * dt;
-      if (this.pos[j + 1] < 0.02) { this.pos[j + 1] = 0.02; this.vel[j] *= 0.5; this.vel[j + 2] *= 0.5; this.vel[j + 1] = 0; }
+      const fl = this.floor ? this.floor(this.pos[j], this.pos[j + 2]) + 0.02 : 0.02;
+      if (this.pos[j + 1] < fl) { this.pos[j + 1] = fl; this.vel[j] *= 0.5; this.vel[j + 2] *= 0.5; this.vel[j + 1] = 0; }
       if (this.life[i] <= 0) this.pos[j + 1] = -999;
     }
     this.points.geometry.attributes.position.needsUpdate = true;
@@ -164,6 +165,7 @@ export class SnowballGame {
     map.build(this.world);
     this.snowfall = new Snowfall(scene, this.mats);
     this.particles = new Particles(scene, this.mats.dot);
+    this.particles.floor = (x, z) => this.world.groundY(x, z);
     // Snow fort outline (shovel): three see-through boxes with edges, green = can dig here, red = can't.
     this.dugRot = 0;
     this.ghost = new THREE.Group(); this.ghost.visible = false; scene.add(this.ghost);
@@ -269,6 +271,7 @@ export class SnowballGame {
 
   placeAt(f, s) {
     f.pos.set(s.x + (Math.random() - 0.5) * 0.4, 0, s.z + (Math.random() - 0.5) * 0.4);
+    f.pos.y = this.world.floorAt(f.pos.x, f.pos.z, CFG.radius, this.world.groundY(f.pos.x, f.pos.z) + 0.38);
     f.vel.set(0, 0, 0); f.yaw = s.yaw; f.pitch = 0;
     f.cold = 0; f.out = false; f.fallT = 0; f.snow = 0; f.icicle = 0; f.slot = 0; f.action = null; f.crouch = false; f.crouchT = 0;
     if (f.model) { f.model.root.visible = true; f.model.root.rotation.x = 0; }
@@ -439,8 +442,9 @@ export class SnowballGame {
     this.ghostFill.color.setHex(col); this.ghostLine.color.setHex(col);
     plan.segs.forEach((s, i) => {
       const g = this.ghost.children[i];
-      g.position.set((s.x0 + s.x1) / 2, DUG_H / 2 + 0.01, (s.z0 + s.z1) / 2);
-      g.scale.set(s.x1 - s.x0, DUG_H, s.z1 - s.z0);
+      const { lo, hi } = this.world.baseUnder(s.x0, s.x1, s.z0, s.z1), h = DUG_H + hi - lo;
+      g.position.set((s.x0 + s.x1) / 2, lo + h / 2 + 0.01, (s.z0 + s.z1) / 2);
+      g.scale.set(s.x1 - s.x0, h, s.z1 - s.z0);
     });
   }
 
@@ -463,7 +467,7 @@ export class SnowballGame {
       this.world.setDugout(data.group, 1);
       for (const b of data.group) b.building = false;
       const m = data.group[0].mesh.position;
-      this.particles.burst(this.tmpO.set(m.x, 1.2, m.z), 24, 3, 2);
+      this.particles.burst(this.tmpO.set(m.x, data.group[0].base + 1.2, m.z), 24, 3, 2);
     }
   }
 
@@ -607,7 +611,7 @@ export class SnowballGame {
         if (Math.floor(k * 6) !== Math.floor((f.actionT - dt) / f.actionDur * 6)) {   // a shovelful of snow lands
           this.sound('scoop', f);
           const m = f.actionData.group[Math.floor(Math.random() * 3)].mesh.position;
-          this.particles.burst(this.tmpO.set(m.x, DUG_H * k, m.z), 8, 2, 1.5);
+          this.particles.burst(this.tmpO.set(m.x, f.actionData.group[0].base + DUG_H * k, m.z), 8, 2, 1.5);
         }
       }
       if (f.actionT >= f.actionDur) this.finishAction(f);

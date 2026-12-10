@@ -17,6 +17,17 @@ export class World {
     this.spawns = { A: [], B: [], all: [] };
     this.half = 40;
     this.walls = [];      // snow walls built with the shovel
+    this.hf = null;       // ground height (x, z) => y for maps with hills; null = flat ground at y 0
+  }
+  groundY(x, z) { return this.hf ? this.hf(x, z) : 0; }
+  // Lowest ground under a footprint (so a box placed there never floats) and how uneven it is.
+  baseUnder(x0, x1, z0, z1) {
+    if (!this.hf) return { lo: 0, hi: 0 };
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+      const y = this.hf(x0 + (x1 - x0) * i / 4, z0 + (z1 - z0) * j / 4); lo = Math.min(lo, y); hi = Math.max(hi, y);
+    }
+    return { lo, hi };
   }
 
   // ----- building helpers -----
@@ -54,20 +65,28 @@ export class World {
   }
 
   tree(x, z, h = 6, r = 2.2, icicles = 0) {
-    this.add(makePineTree(this.m, h, r), x, 0, z, Math.random() * 6);
-    this.cyl(x, z, 0.32, 0, 2, true);               // trunk blocks people
-    this.cyl(x, z, r * 0.5, 1.9, h + 1, false);      // branches stop snowballs
+    const g = this.groundY(x, z) - 0.15;
+    this.add(makePineTree(this.m, h, r), x, g, z, Math.random() * 6);
+    this.cyl(x, z, 0.32, g, g + 2, true);               // trunk blocks people
+    this.cyl(x, z, r * 0.5, g + 1.9, g + h + 1, false);  // branches stop snowballs
     for (let i = 0; i < icicles; i++) {
       const a = Math.random() * Math.PI * 2;
-      this.icicle(x + Math.cos(a) * r * 0.82, 1.15, z + Math.sin(a) * r * 0.82, 0.9);
+      this.icicle(x + Math.cos(a) * r * 0.82, g + 1.15, z + Math.sin(a) * r * 0.82, 0.9);
     }
   }
 
   fairy(points, opts) { const l = makeFairyLights(points.map(p => new THREE.Vector3(...p)), opts); this.scene.add(l); this.lights.push(l); return l; }
 
-  ground(size, mat) {
+  ground(size, mat, hill = 0) {
+    if (this.hf && hill) {               // hill = size of the shaped part (0.5 m grid); flat plain around it
+      const n = Math.round(hill * 2), geo = new THREE.PlaneGeometry(hill, hill, n, n), p = geo.attributes.position;
+      geo.rotateX(-Math.PI / 2);
+      for (let i = 0; i < p.count; i++) p.setY(i, this.hf(p.getX(i), p.getZ(i)));
+      geo.computeVertexNormals();
+      const h = new THREE.Mesh(geo, mat); h.receiveShadow = true; this.scene.add(h);
+    }
     const g = new THREE.Mesh(new THREE.PlaneGeometry(size, size, 1, 1), mat);
-    g.rotation.x = -Math.PI / 2; g.receiveShadow = true; this.scene.add(g);
+    g.rotation.x = -Math.PI / 2; g.position.y = this.hf && hill ? -0.02 : 0; g.receiveShadow = true; this.scene.add(g);
   }
 
   // A row of drifts along the edge so the map looks closed off; invisible walls keep everyone in.
@@ -121,12 +140,14 @@ export class World {
   segFits(s) {
     if (Math.max(Math.abs(s.x0), Math.abs(s.x1), Math.abs(s.z0), Math.abs(s.z1)) > this.half) return false;
     if (this.onIce((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)) return false;
+    const { lo, hi } = this.baseUnder(s.x0, s.x1, s.z0, s.z1);
+    if (hi - lo > 0.8) return false;                                   // too steep (gentle slopes are fine: the wall sinks in uphill)
     for (const b of this.boxes) {
-      if (b.max.y < 0.05 || b.min.y > DUG_H) continue;
+      if (b.max.y < lo + 0.05 || b.min.y > lo + DUG_H) continue;
       if (s.x1 > b.min.x && s.x0 < b.max.x && s.z1 > b.min.z && s.z0 < b.max.z) return false;
     }
     for (const c of this.cyls) {
-      if (c.y0 > DUG_H) continue;
+      if (c.y0 > lo + DUG_H || c.y1 < lo + 0.05) continue;
       const cx = Math.max(s.x0, Math.min(c.x, s.x1)), cz = Math.max(s.z0, Math.min(c.z, s.z1));
       if ((cx - c.x) ** 2 + (cz - c.z) ** 2 < c.r * c.r) return false;
     }
@@ -136,12 +157,12 @@ export class World {
   addDugout(segs, owner) {
     const group = [];
     for (const s of segs) {
-      const sx = s.x1 - s.x0, sz = s.z1 - s.z0;
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, DUG_H, sz), this.m.snowBrick);
-      this._uvScale(mesh.geometry, sx, DUG_H, sz);
+      const sx = s.x1 - s.x0, sz = s.z1 - s.z0, { lo: base, hi } = this.baseUnder(s.x0, s.x1, s.z0, s.z1), h = DUG_H + hi - base;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, h, sz), this.m.snowBrick);
+      this._uvScale(mesh.geometry, sx, h, sz);
       mesh.position.set((s.x0 + s.x1) / 2, 0, (s.z0 + s.z1) / 2); mesh.castShadow = mesh.receiveShadow = true;
       this.scene.add(mesh);
-      const b = { min: new THREE.Vector3(s.x0, 0, s.z0), max: new THREE.Vector3(s.x1, 0.05, s.z1), snow: true, move: true, mesh, wall: true, owner, group, building: true };
+      const b = { min: new THREE.Vector3(s.x0, base, s.z0), max: new THREE.Vector3(s.x1, base + 0.05, s.z1), snow: true, move: true, mesh, wall: true, owner, group, building: true, base, h };
       group.push(b); this.boxes.push(b); this.walls.push(b);
     }
     this.setDugout(group, 0.03);
@@ -149,7 +170,7 @@ export class World {
     return group;
   }
   setDugout(group, k) {
-    for (const b of group) { b.mesh.scale.y = Math.max(0.03, k); b.mesh.position.y = DUG_H / 2 * b.mesh.scale.y; b.max.y = Math.max(0.05, DUG_H * k); }
+    for (const b of group) { b.mesh.scale.y = Math.max(0.03, k); b.mesh.position.y = b.base + b.h / 2 * b.mesh.scale.y; b.max.y = b.base + Math.max(0.05, b.h * k); }
   }
 
   // ----- single snow walls (old shovel; kept for reference) -----
@@ -217,7 +238,7 @@ export class World {
 
   // Highest floor under (x,z) that is no higher than maxY (so you can step up small ledges).
   floorAt(x, z, r, maxY) {
-    let y = 0;
+    let y = this.groundY(x, z);
     for (const b of this.boxes) {
       if (!b.move || b.max.y > maxY || b.max.y <= y) continue;
       if (x + r * 0.5 > b.min.x && x - r * 0.5 < b.max.x && z + r * 0.5 > b.min.z && z - r * 0.5 < b.max.z) y = b.max.y;
@@ -226,7 +247,7 @@ export class World {
   }
 
   solidAt(p, r = 0) {
-    if (p.y < 0) return true;
+    if (p.y < this.groundY(p.x, p.z)) return true;
     for (const b of this.boxes) {
       if (p.x > b.min.x - r && p.x < b.max.x + r && p.y > b.min.y - r && p.y < b.max.y + r && p.z > b.min.z - r && p.z < b.max.z + r) return true;
     }
@@ -240,7 +261,8 @@ export class World {
   // Ray against everything solid + the ground. Returns {t, point, box, ground} or null.
   raycast(o, d, maxT) {
     let best = maxT, hitBox = null, ground = false, hit = false;
-    if (d.y < -EPS) { const t = -o.y / d.y; if (t < best) { best = t; ground = true; hit = true; } }
+    const tg = this.hf ? this.rayGround(o, d, best) : (d.y < -EPS ? -o.y / d.y : Infinity);
+    if (tg < best) { best = tg; ground = true; hit = true; }
     for (const b of this.boxes) {
       const t = rayBox(o, d, b, best);
       if (t < best) { best = t; hitBox = b; ground = false; hit = true; }
@@ -253,8 +275,22 @@ export class World {
     return { t: best, point: o.clone().addScaledVector(d, best), box: hitBox, ground };
   }
 
+  // First time t <= tMax where the ray o + d t goes under the height-function ground (Infinity if never).
+  rayGround(o, d, tMax) {
+    const below = t => o.y + d.y * t < this.hf(o.x + d.x * t, o.z + d.z * t);
+    if (below(0)) return 0;
+    const step = 0.4;
+    for (let t = step; t < tMax + step; t += step) {
+      const tt = Math.min(t, tMax);
+      if (below(tt)) { let a = tt - step, b = tt; for (let k = 0; k < 8; k++) { const m = (a + b) / 2; if (below(m)) b = m; else a = m; } return b; }
+      if (tt >= tMax) break;
+    }
+    return Infinity;
+  }
+
   blocked(a, b) {
     const d = b.clone().sub(a); const len = d.length(); d.divideScalar(len);
+    if (this.hf && this.rayGround(a, d, len) < len) return true;          // the hill is in the way
     for (const bx of this.boxes) if (rayBox(a, d, bx, len) < len) return true;
     for (const c of this.cyls) if (rayCyl(a, d, c, len) < len) return true;
     return false;
@@ -404,16 +440,16 @@ function wallRun(w, axis, a0, a1, c, { doors = [], windows = [], H = 3.6, T = 0.
   }
 }
 
-function iceTower(w, x, z, r = 2.4, h = 6.5) {
+function iceTower(w, x, z, r = 2.4, h = 6.5, y0 = 0) {
   const m = w.m;
   const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.08, h, 14), m.snowBrick);
-  body.position.set(x, h / 2, z); body.castShadow = body.receiveShadow = true; w.scene.add(body);
+  body.position.set(x, y0 + h / 2, z); body.castShadow = body.receiveShadow = true; w.scene.add(body);
   const roof = new THREE.Mesh(new THREE.ConeGeometry(r * 1.2, 3.2, 14), m.ice);
-  roof.position.set(x, h + 1.6, z); w.scene.add(roof);
-  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.03), m.red); flag.position.set(x + 0.36, h + 3.6, z); w.scene.add(flag);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2), m.metal); pole.position.set(x, h + 3.4, z); w.scene.add(pole);
-  w.cyl(x, z, r, 0, h + 3);
-  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + 0.3; w.icicle(x + Math.cos(a) * (r + 0.12), 3.1, z + Math.sin(a) * (r + 0.12), 1); }
+  roof.position.set(x, y0 + h + 1.6, z); w.scene.add(roof);
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.03), m.red); flag.position.set(x + 0.36, y0 + h + 3.6, z); w.scene.add(flag);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.2), m.metal); pole.position.set(x, y0 + h + 3.4, z); w.scene.add(pole);
+  w.cyl(x, z, r, y0 - 0.5, y0 + h + 3);
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + 0.3; w.icicle(x + Math.cos(a) * (r + 0.12), y0 + 3.1, z + Math.sin(a) * (r + 0.12), 1); }
 }
 
 // ---------- SNOW FORT: a concentric castle of snow and ice ----------
@@ -458,11 +494,11 @@ function stairs(w, x0, z0, dx, dz, width, base, top, mat) {
   }
   return [x0 + dx * n * D, z0 + dz * n * D];
 }
-function squareTower(w, x, z, s, h, mat) {
-  w.box(x, 0, z, s, h, s, mat, { snow: true });
+function squareTower(w, x, z, s, h, mat, y0 = 0) {
+  w.box(x, y0, z, s, h, s, mat, { snow: true });
   for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {   // crenellated top (decor)
     const mm = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.7), mat);
-    mm.position.set(x + ox * (s / 2 - 0.35), h + 0.3, z + oz * (s / 2 - 0.35)); mm.castShadow = true; w.scene.add(mm);
+    mm.position.set(x + ox * (s / 2 - 0.35), y0 + h + 0.3, z + oz * (s / 2 - 0.35)); mm.castShadow = true; w.scene.add(mm);
   }
 }
 function flag(w, x, y, z, mat, len = 2.2) {
@@ -473,121 +509,162 @@ function flag(w, x, y, z, mat, len = 2.2) {
 
 function buildFort(w) {
   const m = w.m, mat = m.snowBrick, HALF = 44;
-  w.ground(240, m.snowGround);
+  // ---- the hill: plain -> slope up -> moat terrace (GO) -> outer bailey rising to the inner ward (GI) ----
+  // Square rings to match the walls. The moat is a ditch cut into the terrace; the keep on the top is the highest point.
+  const GO = 4.5, GI = 8.5, M0 = 27.5, M1 = 31.5, BR = 1.8;
+  const sm = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+  w.hf = (x, z) => {
+    const ax = Math.abs(x), az = Math.abs(z), d = Math.max(ax, az);
+    if (d <= 13.6) return GI;                                                       // inner ward (flat)
+    if (d < 20.4) return GO + (GI - GO) * sm((20.4 - d) / 6.8);                     // outer bailey slopes up to it
+    if (d < M0 - 0.3) return GO;                                                    // flat strip inside + outside the outer wall
+    if (d <= M1 + 0.3) return GO - 0.8 * sm(Math.min(d - (M0 - 0.3), M1 + 0.3 - d) / 0.6);   // moat ditch
+    if (d <= 32.5) return GO;
+    const s = Math.hypot(Math.max(ax - 32.5, 0), Math.max(az - 32.5, 0));        // outside: rounded slope down to the plain
+    return GO * (1 - sm(s / 10.5));
+  };
+  const at = (x, z) => w.groundY(x, z);
+  // a box standing on the hillside: bottom just under the lowest ground below it, top h above the highest
+  const boxOn = (x, z, sx, h, sz, bmat, opts = { snow: true }) => {
+    const { lo, hi } = w.baseUnder(x - sx / 2, x + sx / 2, z - sz / 2, z + sz / 2);
+    return w.box(x, lo - 0.1, z, sx, h + hi - lo + 0.1, sz, bmat, opts);
+  };
+  w.ground(240, m.snowGround, 100);
   w.border(HALF);
 
-  // ---- frozen moat (square ring of ice) with a wooden bridge in front of each main gate ----
-  const M0 = 27.5, M1 = 31.5, BR = 1.8;
+  // ---- frozen moat (ice in the bottom of the ditch) with a wooden bridge in front of each main gate ----
+  const iceY = GO - 0.78;
   const pondRect = (x0, x1, z0, z1) => {
     const p = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), m.pond);
-    p.rotation.x = -Math.PI / 2; p.position.set((x0 + x1) / 2, 0.02, (z0 + z1) / 2); p.receiveShadow = true; w.scene.add(p);
+    p.rotation.x = -Math.PI / 2; p.position.set((x0 + x1) / 2, iceY, (z0 + z1) / 2); p.receiveShadow = true; w.scene.add(p);
     w.iceZones.push({ x0, x1, z0, z1 });
   };
   for (const s of [-1, 1]) {
     pondRect(-M1, M1, s > 0 ? M0 : -M1, s > 0 ? M1 : -M0);                          // north + south strips (full width)
     const xa = s > 0 ? M0 : -M1, xb = s > 0 ? M1 : -M0;
     pondRect(xa, xb, -M0, -BR); pondRect(xa, xb, BR, M0);                            // west + east strips, gap for the bridge
-    const bridge = w.box(s * (M0 + M1) / 2, 0, 0, M1 - M0 + 1.4, 0.12, BR * 2, m.wood, { snow: false });
-    if (bridge) bridge.receiveShadow = true;
-    for (const z of [-BR, BR]) { const rail = new THREE.Mesh(new THREE.BoxGeometry(M1 - M0 + 1.4, 0.5, 0.12), m.woodDark || m.wood); rail.position.set(s * (M0 + M1) / 2, 0.37, z); w.scene.add(rail); }
+    const L = M1 - M0 + 1.6, bx = s * (M0 + M1) / 2;
+    w.box(bx, GO - 0.08, 0, L, 0.2, BR * 2, m.wood, { snow: false });               // deck, level with the terrace
+    for (const z of [-BR, BR]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(L, 0.5, 0.12), m.woodDark || m.wood); rail.position.set(bx, GO + 0.37, z); w.scene.add(rail);
+      for (const x of [bx - L / 2 + 0.2, bx, bx + L / 2 - 0.2]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.4, 0.16), m.woodDark || m.wood); post.position.set(x, GO - 0.6, z); w.scene.add(post); }
+    }
   }
 
-  // ---- outer curtain wall ----
-  const O = 24, OT = 1.6, OH = 3.2, oc = O - OT / 2;
-  const gate = { p: 0, hw: 1.6, y0: 0, y1: 2.6 }, post = p => ({ p, hw: 0.9, y0: 0, y1: 2.3 }), slit = p => ({ p, hw: 0.45, y0: 1.2, y1: 2.0 });
-  wallHoles(w, 'x', -O, O, -oc, 0, OH, OT, [post(-10), slit(4), slit(-4)], mat);    // north
-  wallHoles(w, 'x', -O, O, oc, 0, OH, OT, [post(10), slit(4), slit(-4)], mat);      // south
-  wallHoles(w, 'z', -O, O, -oc, 0, OH, OT, [gate, slit(9), slit(-9)], mat);         // west (team A's gate)
-  wallHoles(w, 'z', -O, O, oc, 0, OH, OT, [gate, slit(9), slit(-9)], mat);          // east (team B's gate)
+  // ---- outer curtain wall (on the terrace, y = GO) ----
+  const O = 24, OT = 1.6, OH = 3.2, oc = O - OT / 2, oTop = GO + OH;
+  const gate = { p: 0, hw: 1.6, y0: GO, y1: GO + 2.6 }, post = p => ({ p, hw: 0.9, y0: GO, y1: GO + 2.3 }), slit = p => ({ p, hw: 0.45, y0: GO + 1.2, y1: GO + 2.0 });
+  wallHoles(w, 'x', -O, O, -oc, GO, OH, OT, [post(-10), slit(4), slit(-4)], mat);   // north
+  wallHoles(w, 'x', -O, O, oc, GO, OH, OT, [post(10), slit(4), slit(-4)], mat);     // south
+  wallHoles(w, 'z', -O, O, -oc, GO, OH, OT, [gate, slit(9), slit(-9)], mat);        // west (team A's gate)
+  wallHoles(w, 'z', -O, O, oc, GO, OH, OT, [gate, slit(9), slit(-9)], mat);         // east (team B's gate)
   for (const s of [-1, 1]) {
-    merlons(w, 'x', -O + 3, O - 3, s * (O - 0.2), OH, 0.4, mat);
-    merlons(w, 'z', -O + 3, O - 3, s * (O - 0.2), OH, 0.4, mat);
+    merlons(w, 'x', -O + 3, O - 3, s * (O - 0.2), oTop, 0.4, mat);
+    merlons(w, 'z', -O + 3, O - 3, s * (O - 0.2), oTop, 0.4, mat);
   }
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) iceTower(w, sx * O, sz * O, 2.8, 5.4);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) iceTower(w, sx * O, sz * O, 2.8, 5.4, GO);
   // gatehouses: two square towers standing out in front of each main gate, a banner over the arch
   for (const s of [-1, 1]) {
-    for (const z of [-3.3, 3.3]) squareTower(w, s * (O + 1.1), z, 3.2, 5.2, mat);
-    flag(w, s * (O + 1.1), 5.2, -3.3, s < 0 ? m.red : m.green);
-    flag(w, s * (O + 1.1), 5.2, 3.3, s < 0 ? m.red : m.green);
-    w.fairy([[s * (O + 0.1), 2.7, -1.6], [s * (O + 0.1), 2.7, 1.6]], { sag: 0.3 });
+    for (const z of [-3.3, 3.3]) { squareTower(w, s * (O + 1.1), z, 3.2, 5.2, mat, GO); flag(w, s * (O + 1.1), GO + 5.2, z, s < 0 ? m.red : m.green); }
+    w.fairy([[s * (O + 0.1), GO + 2.7, -1.6], [s * (O + 0.1), GO + 2.7, 1.6]], { sag: 0.3 });
   }
   // a stair up to the wall-walk on each side (against the inside face)
-  const oi = O - OT;                                                                 // inside face of the outer wall
-  stairs(w, 3, -(oi - 0.6), 1, 0, 1.2, 0, OH, mat);                                  // north, climbing east
-  stairs(w, -3, oi - 0.6, -1, 0, 1.2, 0, OH, mat);                                   // south, climbing west
-  stairs(w, -(oi - 0.6), -6, 0, -1, 1.2, 0, OH, mat);                                // west, climbing north
-  stairs(w, oi - 0.6, 6, 0, 1, 1.2, 0, OH, mat);                                     // east, climbing south
+  const oi = O - OT;
+  stairs(w, 3, -(oi - 0.6), 1, 0, 1.2, GO, oTop, mat);                               // north, climbing east
+  stairs(w, -3, oi - 0.6, -1, 0, 1.2, GO, oTop, mat);                                // south, climbing west
+  stairs(w, -(oi - 0.6), -6, 0, -1, 1.2, GO, oTop, mat);                             // west, climbing north
+  stairs(w, oi - 0.6, 6, 0, 1, 1.2, GO, oTop, mat);                                  // east, climbing south
 
-  // ---- outer bailey: well, barrels, snow piles, a few pines ----
-  const well = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.2, 1.0, 14), m.stone); well.position.set(-17, 0.5, 17); w.scene.add(well);
-  w.cyl(-17, 17, 1.15, 0, 1.0);
-  for (const sx of [-1, 1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.2, 0.15), m.wood); post.position.set(-17 + sx * 1.0, 1.1, 17); w.scene.add(post); }
-  const wroof = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.9, 4), m.wood); wroof.position.set(-17, 2.6, 17); wroof.rotation.y = Math.PI / 4; w.scene.add(wroof);
+  // ---- outer bailey (the slope up to the inner wall): well, barrels, snow piles, a few pines ----
+  const wy = w.baseUnder(-18.2, -15.8, 15.8, 18.2).lo;
+  const well = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.2, 1.6, 14), m.stone); well.position.set(-17, wy + 0.5, 17); w.scene.add(well);
+  w.cyl(-17, 17, 1.15, wy - 0.3, wy + 1.3);
+  for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.4, 0.15), m.wood); p.position.set(-17 + sx * 1.0, wy + 1.6, 17); w.scene.add(p); }
+  const wroof = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.9, 4), m.wood); wroof.position.set(-17, wy + 3.2, 17); wroof.rotation.y = Math.PI / 4; w.scene.add(wroof);
   for (const [x, z] of [[16, -17.5], [17.2, -17], [16.5, -16], [-18, -6], [18, 7]]) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.0, 10), m.wood); b.position.set(x, 0.5, z); b.castShadow = true; w.scene.add(b);
-    w.cyl(x, z, 0.42, 0, 1.0);
+    const y = at(x, z) - 0.15, b = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.0, 10), m.wood); b.position.set(x, y + 0.5, z); b.castShadow = true; w.scene.add(b);
+    w.cyl(x, z, 0.42, y, y + 1.0);
   }
   for (const [x, z, sx, sz] of [[-18, 10, 2.4, 1.2], [18, -10, 2.4, 1.2], [-8, -18, 1.2, 2.4], [8, 18, 1.2, 2.4], [0, -18.5, 2.6, 1.1], [0, 18.5, 2.6, 1.1], [-18.5, 0, 1.1, 2.6], [18.5, 0, 1.1, 2.6]]) {
-    w.box(x, 0, z, sx, 1.0, sz, mat, { snow: true });
+    boxOn(x, z, sx, 1.0, sz, mat);
   }
   [[-19, -19], [19, 19]].forEach(([x, z]) => w.tree(x, z, 5, 1.8, 2));
 
-  // ---- inner wall (taller), gates north + south ----
-  const I = 13, IT = 1.6, IH = 4.2, ic = I - IT / 2;
-  const igate = { p: 0, hw: 1.5, y0: 0, y1: 2.8 }, win = p => ({ p, hw: 0.55, y0: 1.2, y1: 2.2 });
-  wallHoles(w, 'x', -I, I, -ic, 0, IH, IT, [igate, win(-7), win(7)], mat);           // north
-  wallHoles(w, 'x', -I, I, ic, 0, IH, IT, [igate, win(-7), win(7)], mat);            // south
-  wallHoles(w, 'z', -I, I, -ic, 0, IH, IT, [win(6), win(-7)], mat);                  // west
-  wallHoles(w, 'z', -I, I, ic, 0, IH, IT, [win(-6), win(7)], mat);                   // east
+  // ---- inner wall (taller, on the hilltop y = GI), gates north + south ----
+  const I = 13, IT = 1.6, IH = 4.2, ic = I - IT / 2, iTop = GI + IH;
+  const igate = { p: 0, hw: 1.5, y0: GI, y1: GI + 2.8 }, win = p => ({ p, hw: 0.55, y0: GI + 1.2, y1: GI + 2.2 });
+  wallHoles(w, 'x', -I, I, -ic, GI, IH, IT, [igate, win(-7), win(7)], mat);          // north
+  wallHoles(w, 'x', -I, I, ic, GI, IH, IT, [igate, win(-7), win(7)], mat);           // south
+  wallHoles(w, 'z', -I, I, -ic, GI, IH, IT, [win(6), win(-7)], mat);                 // west
+  wallHoles(w, 'z', -I, I, ic, GI, IH, IT, [win(-6), win(7)], mat);                  // east
   for (const s of [-1, 1]) {
-    merlons(w, 'x', -I + 2, I - 2, s * (I - 0.2), IH, 0.4, mat);
-    merlons(w, 'z', -I + 2, I - 2, s * (I - 0.2), IH, 0.4, mat);
+    merlons(w, 'x', -I + 2, I - 2, s * (I - 0.2), iTop, 0.4, mat);
+    merlons(w, 'z', -I + 2, I - 2, s * (I - 0.2), iTop, 0.4, mat);
   }
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) squareTower(w, sx * (I - 0.9), sz * (I - 0.9), 3.6, 6, mat);
-  for (const s of [-1, 1]) w.fairy([[-1.5, 2.9, s * (I + 0.05)], [1.5, 2.9, s * (I + 0.05)]], { sag: 0.3 });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) squareTower(w, sx * (I - 0.9), sz * (I - 0.9), 3.6, 5.4, mat, GI - 0.3);
+  for (const s of [-1, 1]) w.fairy([[-1.5, GI + 2.9, s * (I + 0.05)], [1.5, GI + 2.9, s * (I + 0.05)]], { sag: 0.3 });
   const ii = I - IT;
-  stairs(w, -(ii - 0.6), 2, 0, -1, 1.2, 0, IH, mat);                                  // west, climbing north
-  stairs(w, ii - 0.6, -2, 0, 1, 1.2, 0, IH, mat);                                     // east, climbing south
+  stairs(w, -(ii - 0.6), 2, 0, -1, 1.2, GI, iTop, mat);                               // west, climbing north
+  stairs(w, ii - 0.6, -2, 0, 1, 1.2, GI, iTop, mat);                                  // east, climbing south
 
-  // ---- central keep: ground floor, second floor, roof ----
-  const K = 4.5, KT = 0.7, F1 = 3.2, F2 = 6.4, kc = K - KT / 2, ki = K - KT;         // ki = inside half-width (3.8)
-  const kdoor = { p: 0, hw: 1.1, y0: 0, y1: 2.5 }, kw1 = p => ({ p, hw: 0.5, y0: 1.2, y1: 2.2 }), kw2 = p => ({ p, hw: 0.55, y0: F1 + 1.1, y1: F1 + 2.2 });
-  wallHoles(w, 'x', -K, K, kc, 0, F2, KT, [kdoor, kw2(-2), kw2(2)], mat);            // south: the door
-  wallHoles(w, 'x', -K, K, -kc, 0, F2, KT, [kw1(0), kw2(-2), kw2(2)], mat);          // north
-  wallHoles(w, 'z', -ki, ki, -kc, 0, F2, KT, [kw2(-1.5), kw2(1.5)], mat);            // west (stairs inside)
-  wallHoles(w, 'z', -ki, ki, kc, 0, F2, KT, [kw1(0), kw2(-1.5), kw2(1.5)], mat);     // east
+  // ---- central keep on the summit: ground floor, second floor, roof ----
+  const K = 4.5, KT = 0.7, F1 = GI + 3.2, F2 = GI + 6.4, KH = 6.4, kc = K - KT / 2, ki = K - KT;
+  const kdoor = { p: 0, hw: 1.1, y0: GI, y1: GI + 2.5 }, kw1 = p => ({ p, hw: 0.5, y0: GI + 1.2, y1: GI + 2.2 }), kw2 = p => ({ p, hw: 0.55, y0: F1 + 1.1, y1: F1 + 2.2 });
+  wallHoles(w, 'x', -K, K, kc, GI, KH, KT, [kdoor, kw2(-2), kw2(2)], mat);           // south: the door
+  wallHoles(w, 'x', -K, K, -kc, GI, KH, KT, [kw1(0), kw2(-2), kw2(2)], mat);         // north
+  wallHoles(w, 'z', -ki, ki, -kc, GI, KH, KT, [kw2(-1.5), kw2(1.5)], mat);           // west (stairs inside)
+  wallHoles(w, 'z', -ki, ki, kc, GI, KH, KT, [kw1(0), kw2(-1.5), kw2(1.5)], mat);    // east
   // second floor (wooden planks), open over the first stair
   w.box((-2.4 + ki) / 2, F1 - 0.2, 0, ki + 2.4, 0.2, ki * 2, m.wood, { snow: false });
   w.box((-ki - 2.4) / 2, F1 - 0.2, (-ki - 2.2) / 2, ki - 2.4, 0.2, ki - 2.2, m.wood, { snow: false });
-  stairs(w, -ki + 0.6, 3.3, 0, -1, 1.2, 0, F1, m.wood);                               // ground -> second floor (west side)
+  stairs(w, -ki + 0.6, 3.3, 0, -1, 1.2, GI, F1, m.wood);                              // ground -> second floor (west side)
   // roof, open over the second stair
   w.box((-ki + 2.4) / 2, F2 - 0.2, 0, ki + 2.4, 0.2, ki * 2, mat, { snow: true });
   w.box((ki + 2.4) / 2, F2 - 0.2, (ki + 2.2) / 2, ki - 2.4, 0.2, ki - 2.2, mat, { snow: true });
   stairs(w, ki - 0.6, -3.3, 0, 1, 1.2, F1, F2, m.wood);                               // second floor -> roof (east side)
   // battlement round the roof, a flag in the middle, icicles hanging from the roof edge, lights
   for (const s of [-1, 1]) { merlons(w, 'x', -K, K, s * (K - 0.2), F2, 0.4, mat, 1.0); merlons(w, 'z', -K + 0.4, K - 0.4, s * (K - 0.2), F2, 0.4, mat, 1.0); }
-  flag(w, 0, F2, 0, m.gold, 2.6);
+  flag(w, 0, F2, 0, m.gold, 3.2);
   for (const s of [-1, 1]) for (const p of [-3, -1, 1, 3]) { w.icicle(p, F2 - 0.3, s * (K + 0.15), 1); w.icicle(s * (K + 0.15), F2 - 0.3, p, 1); }
   w.fairy([[-K, F2 - 0.1, K + 0.05], [K, F2 - 0.1, K + 0.05]], { sag: 0.4 });
   w.fairy([[-K, F2 - 0.1, -K - 0.05], [K, F2 - 0.1, -K - 0.05]], { sag: 0.4 });
   // inner ward cover
-  for (const [x, z, sx, sz] of [[-8, -8, 1.2, 2.2], [8, 8, 1.2, 2.2], [-8, 8, 2.2, 1.2], [8, -8, 2.2, 1.2]]) w.box(x, 0, z, sx, 1.0, sz, mat, { snow: true });
+  for (const [x, z, sx, sz] of [[-8, -8, 1.2, 2.2], [8, 8, 1.2, 2.2], [-8, 8, 2.2, 1.2], [8, -8, 2.2, 1.2]]) w.box(x, GI, z, sx, 1.0, sz, mat, { snow: true });
 
   // ---- icicles on the outside of the curtain wall (to grab and bonk with) ----
   for (let p = -19; p <= 19; p += 3.1) for (const s of [-1, 1]) {
-    if (Math.abs(p) > 2.5) w.icicle(s * (O + 0.15), OH - 0.3, p, 1);
-    if (Math.abs(p - 10 * s) > 1.5) w.icicle(p, OH - 0.3, s * (O + 0.15), 1);
+    if (Math.abs(p) > 2.5) w.icicle(s * (O + 0.15), oTop - 0.3, p, 1);
+    if (Math.abs(p - 10 * s) > 1.5) w.icicle(p, oTop - 0.3, s * (O + 0.15), 1);
   }
 
-  // ---- outside: drifts and pines beyond the moat ----
+  // ---- outside: drifts and pines on the slope and the plain ----
   for (const [x, z, sx, sz] of [[-36, -12, 1.2, 4], [-36, 12, 1.2, 4], [36, -12, 1.2, 4], [36, 12, 1.2, 4], [-12, -36, 4, 1.2], [12, 36, 4, 1.2], [14, -36, 4, 1.2], [-14, 36, 4, 1.2]]) {
-    w.box(x, 0, z, sx, 1.0, sz, mat, { snow: true });
+    boxOn(x, z, sx, 1.0, sz, mat);
   }
   [[-38, -36], [-34, 38], [38, 35], [37, -38], [-40, 24], [40, -24], [-22, 39], [22, -40], [-40, -4], [40, 6]].forEach(([x, z]) => w.tree(x, z, 5.5, 2.1, 2));
 
-  spawnsLine(w.spawns.A, -37, 0, 0, 2.6, 8, faceTo(-37, 0));
-  spawnsLine(w.spawns.B, 37, 0, 0, 2.6, 8, faceTo(37, 0));
-  for (const [x, z] of [...ring(8, 36, 0, 0, 0.4), [-20, -12], [20, 12], [-12, 20], [12, -20], [-9, 0], [9, 0], [0, -9.5], [0, 9.5], [0, 2]]) {
+  // ---- NPC route guide: the castle is rings (outside, outer bailey, inner ward, keep) joined only by gates, so an NPC
+  // whose goal is in another ring walks to the nearest gate of the wall in between, lines up with it, then through it.
+  const gates = [
+    [{ x: -O + OT / 2, z: 0, nx: 1, nz: 0 }, { x: O - OT / 2, z: 0, nx: -1, nz: 0 }, { x: -10, z: -O + OT / 2, nx: 0, nz: 1 }, { x: 10, z: O - OT / 2, nx: 0, nz: -1 }],
+    [{ x: 0, z: -ic, nx: 0, nz: 1 }, { x: 0, z: ic, nx: 0, nz: -1 }],
+    [{ x: 0, z: kc, nx: 0, nz: -1 }],
+  ];
+  const ringOf = (x, z) => { const ax = Math.abs(x), az = Math.abs(z), d = Math.max(ax, az); return d > oc ? 0 : d > ic ? 1 : (ax < kc && az < kc) ? 3 : 2; };
+  w.nav = (p, goal) => {
+    const a = ringOf(p.x, p.z), b = ringOf(goal.x, goal.z);
+    if (a === b) return goal;
+    const wall = b > a ? a : a - 1, s = b > a ? 1 : -1;               // s: +1 going in (along the gate's normal), -1 going out
+    let g = null, bd = Infinity;
+    for (const q of gates[wall]) { const d = Math.hypot(q.x - p.x, q.z - p.z) + Math.hypot(goal.x - q.x, goal.z - q.z); if (d < bd) { bd = d; g = q; } }
+    const lat = Math.abs((p.x - g.x) * g.nz - (p.z - g.z) * g.nx);   // how far off the gate's centre line
+    const k = lat < 0.45 ? 2.4 : -2.4;                                 // lined up: through to the far side; else to the near side
+    return { x: g.x + g.nx * s * k, z: g.z + g.nz * s * k, via: true };
+  };
+
+  spawnsLine(w.spawns.A, -38, 0, 0, 2.6, 8, faceTo(-38, 0));
+  spawnsLine(w.spawns.B, 38, 0, 0, 2.6, 8, faceTo(38, 0));
+  for (const [x, z] of [...ring(8, 37, 0, 0, 0.4), [-21, -12], [21, 12], [-12, 21], [12, -21], [-9, 0], [9, 0], [0, -9.5], [0, 9.5], [0, 2]]) {
     w.spawns.all.push({ x, z, yaw: faceTo(x, z) });
   }
 }
@@ -687,6 +764,6 @@ function buildVillage(w) {
 
 export const MAPS = {
   park: { name: 'Park', blurb: 'Open snowy park with pine trees, hedges and a gazebo to hide behind.', build: buildPark, sky: { top: 0x9d8fd0, horizon: 0xe6dcef } },
-  fort: { name: 'Snow Fort', blurb: 'A snow castle: frozen moat, outer and inner walls with ramparts, and a two-storey keep to climb.', build: buildFort, sky: { top: 0x8f9bd6, horizon: 0xdde4f3 } },
+  fort: { name: 'Snow Fort', blurb: 'A snow castle on a hill: frozen moat, outer and inner walls with ramparts, and a two-storey keep on the summit.', build: buildFort, sky: { top: 0x8f9bd6, horizon: 0xdde4f3 } },
   village: { name: 'Snow Village', blurb: 'Igloos and log cabins around a big Christmas tree. Icicles on every roof.', build: buildVillage, sky: { top: 0xa08cc8, horizon: 0xf0d8d8 } },
 };
