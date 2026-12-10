@@ -643,24 +643,118 @@ function buildFort(w) {
   }
   [[-38, -36], [-34, 38], [38, 35], [37, -38], [-40, 24], [40, -24], [-22, 39], [22, -40], [-40, -4], [40, 6]].forEach(([x, z]) => w.tree(x, z, 5.5, 2.1, 2));
 
-  // ---- NPC route guide: the castle is rings (outside, outer bailey, inner ward, keep) joined only by gates, so an NPC
-  // whose goal is in another ring walks to the nearest gate of the wall in between, lines up with it, then through it.
+  // ---- NPC route guide ----
+  // On the ground the castle is rings (outside, outer bailey, inner ward, keep) joined only by gates: an NPC whose goal is in
+  // another ring walks to the nearest gate of the wall in between, lines up with it, then goes through.
   const gates = [
     [{ x: -O + OT / 2, z: 0, nx: 1, nz: 0 }, { x: O - OT / 2, z: 0, nx: -1, nz: 0 }, { x: -10, z: -O + OT / 2, nx: 0, nz: 1 }, { x: 10, z: O - OT / 2, nx: 0, nz: -1 }],
     [{ x: 0, z: -ic, nx: 0, nz: 1 }, { x: 0, z: ic, nx: 0, nz: -1 }],
     [{ x: 0, z: kc, nx: 0, nz: -1 }],
   ];
   const ringOf = (x, z) => { const ax = Math.abs(x), az = Math.abs(z), d = Math.max(ax, az); return d > oc ? 0 : d > ic ? 1 : (ax < kc && az < kc) ? 3 : 2; };
-  w.nav = (p, goal) => {
+  // Inside one ring the way can still be blocked: by the keep (inner ward), by the inner wall and its corner towers (outer
+  // bailey) or by the whole castle (outside). Then go round by the nearest free corner of that square.
+  // KB = half-size of the square in the way, C = where its corner waypoints are.
+  const squares = [{ KB: O + 0.3, C: 29.5 }, { KB: I + 1.4, C: 15.2 }, { KB: K + 0.7, C: K + 1.3 }];
+  const crosses = (p, q, KB) => {                                     // does the segment p -> q pass through the square?
+    let t0 = 0, t1 = 1;
+    for (const [o, d] of [[p.x, q.x - p.x], [p.z, q.z - p.z]]) {
+      if (Math.abs(d) < 1e-9) { if (Math.abs(o) >= KB) return false; continue; }
+      let ta = (-KB - o) / d, tb = (KB - o) / d; if (ta > tb) [ta, tb] = [tb, ta];
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 >= t1) return false;
+    }
+    return true;
+  };
+  const roundSquare = (p, q) => {
+    const ra = ringOf(p.x, p.z);
+    if (ra === 3 || ringOf(q.x, q.z) !== ra) return q;                // (going through a gate: straight on)
+    const { KB, C } = squares[ra];
+    if (!crosses(p, q, KB)) return q;
+    if (Math.abs(p.x) < KB && Math.abs(p.z) < KB) {                  // close to the obstacle: test from just off that side
+      p = Math.abs(p.x) > Math.abs(p.z) ? { x: Math.sign(p.x) * (KB + 0.01), z: p.z } : { x: p.x, z: Math.sign(p.z) * (KB + 0.01) };
+      if (!crosses(p, q, KB)) return q;
+    }
+    let best = null, bd = Infinity;
+    for (const [cx, cz] of [[-C, -C], [C, -C], [-C, C], [C, C]]) {
+      const c = { x: cx, z: cz };
+      if (crosses(p, c, KB)) continue;
+      const d = Math.hypot(cx - p.x, cz - p.z) + Math.hypot(q.x - cx, q.z - cz);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best ? { x: best.x, z: best.z, via: true } : q;
+  };
+  const groundNav = (p, goal) => { const q = ringNav(p, goal); return roundSquare(p, q); };
+  const ringNav = (p, goal) => {
     const a = ringOf(p.x, p.z), b = ringOf(goal.x, goal.z);
     if (a === b) return goal;
     const wall = b > a ? a : a - 1, s = b > a ? 1 : -1;               // s: +1 going in (along the gate's normal), -1 going out
     let g = null, bd = Infinity;
     for (const q of gates[wall]) { const d = Math.hypot(q.x - p.x, q.z - p.z) + Math.hypot(goal.x - q.x, goal.z - q.z); if (d < bd) { bd = d; g = q; } }
     const lat = Math.abs((p.x - g.x) * g.nz - (p.z - g.z) * g.nx);   // how far off the gate's centre line
-    const k = lat < 0.45 ? 2.4 : -2.4;                                 // lined up: through to the far side; else to the near side
+    const out = wall === 0 && s < 0 ? 4.2 : 2.4, inn = wall === 0 && s > 0 ? 4.2 : 2.4;   // outside the outer gates: clear of the gatehouse
+    const k = lat < 0.45 ? out : -inn;                                 // lined up: through to the far side; else to the near side
     return { x: g.x + g.nx * s * k, z: g.z + g.nz * s * k, via: true };
   };
+  // Raised levels, each reached by one stair from its parent level: the four outer wall-walks, the two inner wall-walks
+  // with stairs, the keep's second floor and its roof. A stair: from (x0, z0) climbing along (dx, dz), base -> top;
+  // (ox, oz) = the way to step off the top step onto the level. inside(p) = is p on this level.
+  const levels = {};
+  const level = (name, parent, x0, z0, dx, dz, base, top, ox, oz, inside) => {
+    const L = Math.ceil((top - base) / 0.3) * 0.5, ex = x0 + dx * (L - 0.25), ez = z0 + dz * (L - 0.25);
+    const xa = x0, xb = x0 + dx * L, za = z0, zb = z0 + dz * L;
+    levels[name] = {
+      name, parent, base, inside,
+      bottom: { x: x0 - dx * 0.7, z: z0 - dz * 0.7 }, topEnd: { x: ex, z: ez }, entry: { x: ex + ox * 1.3, z: ez + oz * 1.3 },
+      rect: { x0: Math.min(xa, xb) - (dx ? 0 : 0.6), x1: Math.max(xa, xb) + (dx ? 0 : 0.6), z0: Math.min(za, zb) - (dz ? 0 : 0.6), z1: Math.max(za, zb) + (dz ? 0 : 0.6) },
+    };
+  };
+  const onOW = p => p.y > oTop - 0.6, onIW = p => p.y > iTop - 0.6, inKeep = p => Math.abs(p.x) < kc && Math.abs(p.z) < kc;
+  level('owN', 'ground', 3, -(oi - 0.6), 1, 0, GO, oTop, 0, -1, p => onOW(p) && p.z > -O && p.z < -oi + 0.2 && Math.abs(p.x) < 21);
+  level('owS', 'ground', -3, oi - 0.6, -1, 0, GO, oTop, 0, 1, p => onOW(p) && p.z < O && p.z > oi - 0.2 && Math.abs(p.x) < 21);
+  level('owW', 'ground', -(oi - 0.6), -6, 0, -1, GO, oTop, -1, 0, p => onOW(p) && p.x > -O && p.x < -oi + 0.2 && Math.abs(p.z) < 21);
+  level('owE', 'ground', oi - 0.6, 6, 0, 1, GO, oTop, 1, 0, p => onOW(p) && p.x < O && p.x > oi - 0.2 && Math.abs(p.z) < 21);
+  level('iwW', 'ground', -(ii - 0.6), 2, 0, -1, GI, iTop, -1, 0, p => onIW(p) && p.x > -I && p.x < -ii + 0.2 && Math.abs(p.z) < 10.5);
+  level('iwE', 'ground', ii - 0.6, -2, 0, 1, GI, iTop, 1, 0, p => onIW(p) && p.x < I && p.x > ii - 0.2 && Math.abs(p.z) < 10.5);
+  level('keep2', 'ground', -ki + 0.6, 3.3, 0, -1, GI, F1, 0, -1, p => inKeep(p) && p.y > F1 - 0.4 && p.y < F2 - 0.4);
+  level('roof', 'keep2', ki - 0.6, -3.3, 0, 1, F1, F2, 0, 1, p => inKeep(p) && p.y >= F2 - 0.4);
+  const levelOf = p => {
+    if (p.y === undefined) return { level: 'ground' };
+    for (const L of Object.values(levels)) {
+      const r = L.rect;
+      if (p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1 && p.y > L.base + 0.15 && p.y < L.base + 5) return { stair: L };
+    }
+    for (const L of Object.values(levels)) if (L.inside(p)) return { level: L.name };
+    return { level: 'ground' };
+  };
+  const chain = n => { const c = []; for (let k = n; k; k = k === 'ground' ? null : levels[k].parent) c.push(k); return c; };
+  const near = (p, q, r = 0.6) => Math.hypot(p.x - q.x, p.z - q.z) < r;
+  const via = q => ({ x: q.x, z: q.z, via: true });
+  w.navLevel = p => { const l = levelOf(p); return l.stair ? 'stair' : l.level; };
+  w.nav = (p, goal) => {
+    const A = levelOf(p), B = levelOf(goal), cb = chain(B.level || 'ground');
+    if (A.stair) {                                                    // on a stair: carry on up, or go back down
+      const L = A.stair;
+      if (cb.includes(L.name)) return near(p, L.topEnd) ? via(L.entry) : via(L.topEnd);
+      return via(L.bottom);
+    }
+    const la = A.level;
+    if (la === B.level) return la === 'ground' ? groundNav(p, goal) : goal;
+    const i = cb.indexOf(la);
+    if (i > 0) {                                                      // the goal is above: go to the next stair up
+      const C = levels[cb[i - 1]];
+      if (near(p, C.bottom)) return via(C.topEnd);
+      return via(la === 'ground' ? groundNav(p, C.bottom) : C.bottom);
+    }
+    const L = levels[la];                                             // the goal is elsewhere: go down this level's stair
+    return near(p, L.entry) ? via(L.topEnd) : via(L.entry);
+  };
+  // Lookout spots NPCs sometimes climb to (yaw = which way to look out).
+  w.perches = [
+    { x: 12, y: oTop, z: -oc, yaw: 0 }, { x: -12, y: oTop, z: oc, yaw: Math.PI }, { x: -oc, y: oTop, z: -15, yaw: Math.PI / 2 }, { x: oc, y: oTop, z: 15, yaw: -Math.PI / 2 },
+    { x: -ic, y: iTop, z: -8, yaw: Math.PI / 2 }, { x: ic, y: iTop, z: 8, yaw: -Math.PI / 2 },
+    { x: 1.5, y: F1, z: -3.2, yaw: 0 }, { x: 1.5, y: F1, z: 3.2, yaw: Math.PI },
+    { x: -2.5, y: F2, z: -2.5, yaw: Math.PI / 4 }, { x: -2.5, y: F2, z: 2.5, yaw: Math.PI * 0.75 },
+  ];
 
   spawnsLine(w.spawns.A, -38, 0, 0, 2.6, 8, faceTo(-38, 0));
   spawnsLine(w.spawns.B, 38, 0, 0, 2.6, 8, faceTo(38, 0));

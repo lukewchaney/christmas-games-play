@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import { CFG } from './game.js';
 
 const DIFF = {
-  easy:   { react: 0.9, cd: [2.0, 3.2], err: 0.09, lead: 0,   range: 20, turn: 3.5, icicle: 0.15, dig: 0.1,  strafe: 0.5 },
-  normal: { react: 0.5, cd: [1.2, 2.0], err: 0.045, lead: 0.6, range: 26, turn: 6,   icicle: 0.35, dig: 0.25, strafe: 0.8 },
-  hard:   { react: 0.25, cd: [0.7, 1.2], err: 0.022, lead: 1,  range: 30, turn: 10,  icicle: 0.55, dig: 0.35, strafe: 1 },
+  easy:   { perch: 0.03, react: 0.9, cd: [2.0, 3.2], err: 0.09, lead: 0,   range: 20, turn: 3.5, icicle: 0.15, dig: 0.1,  strafe: 0.5 },
+  normal: { perch: 0.07, react: 0.5, cd: [1.2, 2.0], err: 0.045, lead: 0.6, range: 26, turn: 6,   icicle: 0.35, dig: 0.25, strafe: 0.8 },
+  hard:   { perch: 0.1, react: 0.25, cd: [0.7, 1.2], err: 0.022, lead: 1,  range: 30, turn: 10,  icicle: 0.55, dig: 0.35, strafe: 1 },
 };
 const rand = (a, b) => a + Math.random() * (b - a);
 const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
@@ -17,7 +17,7 @@ export function initNpc(f, diff) {
     D: DIFF[diff] || DIFF.normal, mode: 'hunt', target: null, visible: false, dist: 99,
     think: Math.random() * 0.4, react: 0, throwT: rand(1, 2), strafeDir: 1, strafeT: 0,
     goal: null, lastSeen: null, stuckT: 0.7, lastPos: new THREE.Vector3(), side: 0, sideX: 0, sideZ: 0,
-    hitT: 99, wallT: 0, errY: gauss(), errP: gauss(), fails: 0, wander: null, wantYaw: null, wantPitch: 0, reset: false,
+    hitT: 99, wallT: 0, perch: null, perchT: 0, errY: gauss(), errP: gauss(), fails: 0, wander: null, wantYaw: null, wantPitch: 0, reset: false,
   };
 }
 
@@ -61,6 +61,12 @@ function think(game, f) {
     else ai.mode = 'gather';
   } else if (ai.hitT < 1.5 && f.cold >= game.opts.maxCold * 0.4 && bestVis && bestD > 7 && ai.wallT <= 0 && Math.random() < D.dig && !wallNear(game, f)) { ai.mode = 'dig'; ai.fails = 0; }
   else if (best && bestVis && bestD < D.range) ai.mode = 'attack';
+  else if (ai.perch) ai.mode = 'perch';
+  else if (game.world.perches && f.snow >= 2 && Math.random() < D.perch) {       // climb up somewhere high for a while
+    const free = game.world.perches.filter(q => !game.fighters.some(g => g !== f && g.ai && g.ai.perch === q));
+    if (free.length) { ai.perch = free[Math.floor(Math.random() * free.length)]; ai.perchT = rand(15, 30); ai.mode = 'perch'; }
+    else ai.mode = 'hunt';
+  }
   else if (f.snow < CFG.maxSnow && (!best || bestD > 18 || !bestVis) && (prev === 'gather' || Math.random() < 0.4)) ai.mode = 'gather';
   else ai.mode = 'hunt';
   if (ai.mode !== prev) ai.fails = 0;
@@ -99,6 +105,9 @@ function aimAt(f, t, D) {
 
 export function updateNpc(game, f, dt) {
   const ai = f.ai, D = ai.D;
+  if (ai.perch && (ai.perchT -= dt) <= 0) ai.perch = null;
+  const perched = ai.perch && Math.hypot(ai.perch.x - f.pos.x, ai.perch.z - f.pos.z) < 1.5 && Math.abs(ai.perch.y - f.pos.y) < 0.8;
+  const high = game.world.navLevel && game.world.navLevel(f.pos) !== 'ground';   // on a wall-walk / in the keep: don't walk off
   ai.think -= dt; ai.hitT += dt; ai.react -= dt; ai.throwT -= dt; ai.wallT -= dt;
   if (ai.think <= 0) { ai.think = rand(0.25, 0.45); think(game, f); }
   const t = ai.target && !ai.target.out ? ai.target : null;
@@ -115,13 +124,23 @@ export function updateNpc(game, f, dt) {
       const fwd = d > 16 ? 1 : d < 8 ? -0.7 : 0;
       if ((ai.strafeT -= dt) <= 0) { ai.strafeT = rand(0.8, 2.2); ai.strafeDir = Math.random() < 0.2 ? 0 : Math.random() < 0.5 ? -1 : 1; }
       wx = ux * fwd - uz * ai.strafeDir * D.strafe; wz = uz * fwd + ux * ai.strafeDir * D.strafe;
+      if (perched) wx = wz = 0; else if (high) { wx = -uz * ai.strafeDir * D.strafe; wz = ux * ai.strafeDir * D.strafe; }
       const aim = aimAt(f, t, D);
       ai.wantYaw = aim.yaw; ai.wantPitch = aim.pitch;
       if (ai.react <= 0 && ai.throwT <= 0 && ai.visible && Math.abs(wrap(f.yaw - aim.yaw)) < 0.06) {
         f.yaw = aim.yaw; f.pitch = aim.pitch;
         if (game.primary(f)) { ai.throwT = rand(D.cd[0], D.cd[1]); ai.errY = gauss(); ai.errP = gauss(); }
       }
-      if (Math.random() < dt * 0.3) f.wantJump = true;
+      if (!high && Math.random() < dt * 0.3) f.wantJump = true;
+      break;
+    }
+    case 'perch': {                                    // walk (and climb) to the lookout, then watch from there
+      if (!ai.perch) { ai.mode = 'hunt'; break; }
+      if (f.slot === 2) game.selectSlot(f, 0);
+      if (perched) { ai.wantYaw = ai.perch.yaw; ai.wantPitch = -0.1; break; }
+      const goal = game.world.nav ? game.world.nav(f.pos, ai.perch) : ai.perch;
+      const dx = goal.x - f.pos.x, dz = goal.z - f.pos.z, d = Math.hypot(dx, dz) || 1;
+      wx = dx / d; wz = dz / d;
       break;
     }
     case 'melee': {
