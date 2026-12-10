@@ -214,6 +214,8 @@ export class SnowballGame {
     // its sleeve running off the lower left of the screen.
     const armL = makeGloveArm({ sleeveLen: 1.5, pole: 0.019 / AS }); armL.scale.set(AS, AS, -AS); armL.position.y = 0.3; shovel.add(armL);
     const wantL = new THREE.Vector3(-1, -0.7, 0.4).applyQuaternion(shovel.quaternion.clone().invert());
+    armL.rotation.order = 'YXZ';                        // roll about the forearm first, then turn about the handle
+    armL.rotation.x = Math.PI;                            // underhand grip: fingers under the handle (user 2026-12-10)
     armL.rotation.y = Math.atan2(-wantL.z, wantL.x);
     const load = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), m.snow);     // a scoop of snow on the blade
     load.scale.set(0.085, 0.11, 0.045); load.position.set(0, 0.9, 0.045); load.visible = false; shovel.add(load);
