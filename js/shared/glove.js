@@ -89,15 +89,15 @@ export function makeGloveArm({ pole = 0.019, sleeveLen = 0.42, coat = 0x4e5f45 }
 
   // four curled fingers: each starts at its knuckle on the palm side (+X, slightly toward -Z), wraps round the front of
   // the pole (-X) and tucks its tip back in toward the palm on the +Z side.
-  const fingers = [[0.034, 0.0115], [0.012, 0.012], [-0.01, 0.0115], [-0.03, 0.0102]];   // [height on the pole, thickness]
+  const fingers = [[0.033, 0.0128], [0.0105, 0.0132], [-0.012, 0.0128], [-0.032, 0.0112]];   // [height on the pole, thickness]
   for (const [y, r] of fingers) {
     const R = pole + r * 0.95, pts = [];
     for (let k = 0; k <= 8; k++) {
-      const a = -0.55 * Math.PI + k / 8 * 1.45 * Math.PI;       // from the knuckle (+X, -Z side) round the front to the tip
-      pts.push([Math.cos(a) * R * (k === 0 ? 1.35 : 1), y - k * 0.0012, Math.sin(a) * R]);
+      const a = -0.42 * Math.PI - k / 8 * 1.3 * Math.PI;       // from the knuckle (+X, -Z side) round the front (-X) to the tip (+Z side)
+      pts.push([Math.cos(a) * R * (k === 0 ? 1.3 : 1), y - k * 0.0008, Math.sin(a) * R]);
     }
     pts.unshift([0.04, y + 0.002, -0.022]);                      // knuckle joint on the back of the hand
-    root.add(tube(pts, r * 1.05, glove, r * 0.95));
+    root.add(tube(pts, r * 1.05, glove, r * 0.9));
   }
   // palm + back of the hand: a rounded block on the +X side
   const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), glove);
@@ -106,7 +106,8 @@ export function makeGloveArm({ pole = 0.019, sleeveLen = 0.42, coat = 0x4e5f45 }
   root.add(tube([[0.06, 0.012, 0.03], [0.035, 0.03, 0.04], [0.006, 0.042, 0.036], [-0.014, 0.036, 0.024]], 0.0135, glove, 0.0115));
   // knitted wrist with ribbing
   const wristG = new THREE.CylinderGeometry(0.034, 0.03, 0.05, 20, 1, true); wristG.rotateZ(Math.PI / 2);
-  const wrist = new THREE.Mesh(wristG, new THREE.MeshStandardMaterial({ map: ribTex, roughness: 1, side: THREE.DoubleSide }));
+  const ribM = mat(ribTex, 6, 1, { side: THREE.DoubleSide, bumpScale: 3 });
+  const wrist = new THREE.Mesh(wristG, ribM);
   wrist.position.set(0.1, 0.002, 0); root.add(wrist);
   // white fluffy coat cuff
   const cuffG = lumpy(new THREE.TorusGeometry(0.038, 0.017, 12, 28), 0.0035, 160); cuffG.rotateY(Math.PI / 2);

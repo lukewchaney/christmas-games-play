@@ -4,6 +4,7 @@ import { makeMaterials, setupSky, Snowfall, makePerson, SKIN_TONES, twinkleLight
 import { Sfx, Music } from '../shared/audio.js';
 import { World, MAPS, DUG_H } from './maps.js';
 import { makeShovel } from '../shared/shovel.js';
+import { makeGloveArm } from '../shared/glove.js';
 import { PixelPass } from '../shared/pixel.js';
 import { initNpc, updateNpc, npcOnHit } from './npc.js';
 
@@ -189,7 +190,8 @@ export class SnowballGame {
     const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.55), coat); sleeve.position.set(0.05, -0.06, 0.27); rig.add(sleeve);
     const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.06), m.white); cuff.position.set(0.04, -0.04, 0.02); rig.add(cuff);
     const mitten = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshStandardMaterial({ color: 0xc62a2a, roughness: 0.9 }));
-    mitten.scale.set(1, 0.9, 1.2); mitten.position.set(0.02, 0, -0.04); rig.add(mitten);
+    mitten.scale.set(1, 0.9, 1.2); mitten.position.set(0.02, 0, -0.04);
+    sleeve.visible = cuff.visible = false;   // the approved 3D glove arm (below) replaces the old box sleeve, cuff and ball mitten
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10), m.snow); ball.position.set(0.0, 0.07, -0.09); rig.add(ball);
     const ice = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.45, 8), m.icicle); ice.geometry.translate(0, 0.2, 0); ice.position.set(0.01, 0.02, -0.06); ice.rotation.x = -0.45;   // upright, like a club rig.add(ice);
     // The approved 3D shovel (only shown while digging): gripped in the mitten, shaft running forward, down and a little
@@ -202,6 +204,12 @@ export class SnowballGame {
     const face = B.clone().negate().normalize().addScaledVector(new THREE.Vector3(0, 1, 0), 0.6);
     face.addScaledVector(dir, -face.dot(dir)).normalize();
     shovel.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(dir, face), dir, face));
+    // The approved 3D knitted glove + sleeve, gripping the handle at the shovel's origin; turned about the handle so the
+    // arm runs back toward the lower right of the screen.
+    const AS = 1.4;                                       // bigger hand in view; pole radius scaled so the fist still closes on the handle
+    const arm = makeGloveArm({ sleeveLen: 0.6, pole: 0.019 / AS }); arm.scale.setScalar(AS); shovel.add(arm);
+    const want = new THREE.Vector3(1, -0.6, 0).applyQuaternion(shovel.quaternion.clone().invert());
+    arm.rotation.y = Math.atan2(-want.z, want.x);
     const load = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), m.snow);     // a scoop of snow on the blade
     load.scale.set(0.085, 0.11, 0.045); load.position.set(0, 0.9, 0.045); load.visible = false; shovel.add(load);
     this.vm = { ball, ice, shovel, load, shovelDir: dir, base: new THREE.Vector3(0.27, -0.27, -0.52), bob: 0, switchT: 0 };
