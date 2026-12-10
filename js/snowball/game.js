@@ -212,7 +212,7 @@ export class SnowballGame {
       mesh.position.set(-px, -py, 0); grp.add(mesh); grp.userData.pivot = [px, py]; grp.visible = false;
       this.sscene.add(grp); return grp;
     };
-    this.hands = { snowball: mk('snowball', 779, 384), icicle: mk('icicle', 762, 356) };
+    this.hands = { snowball: mk('snowball', 779, 384), icicle: mk('icicle', 762, 356), shovel: mk('shovel', 751, 388) };
   }
 
   setupFighters() {
@@ -760,8 +760,9 @@ export class SnowballGame {
     const H = this.hands, A = window.innerWidth / window.innerHeight, PX = 2 / 540, W = 2 * 16 / 9;
     const showBall = p.slot === 0 && (p.snow > 0 || p.throwAnim > 0 || p.action === 'gather');
     const showIce = p.slot === 1 && (p.icicle > 0 || p.swingT > 0 || p.action === 'icicle');
-    H.snowball.visible = showBall; H.icicle.visible = showIce;
-    rig.visible = p.slot === 2;                                  // only the shovel is still 3D
+    const digging = p.slot === 2 && p.action === 'build';
+    H.snowball.visible = showBall; H.icicle.visible = showIce; H.shovel.visible = p.slot === 2 && !digging;
+    rig.visible = digging;                                       // the 3D shovel only plays the dig; holding it shows the sprite
     this.scam.left = -A; this.scam.right = A; this.scam.updateProjectionMatrix();
     let x = Math.cos(vm.bob) * 0.012 * bobK, y = -Math.abs(Math.sin(vm.bob)) * 0.02 * bobK - vm.switchT * 0.9, s = 1, rot = 0;
     if (showBall) {
@@ -785,7 +786,7 @@ export class SnowballGame {
       }
       if (p.action === 'icicle') y -= (1 - p.actionT / p.actionDur) * 0.8;   // comes up into view as you grab it
     }
-    for (const hnd of [H.snowball, H.icicle]) {
+    for (const hnd of [H.snowball, H.icicle, H.shovel]) {
       if (!hnd.visible) continue;
       const [px, py] = hnd.userData.pivot;
       hnd.scale.setScalar(s); hnd.rotation.z = rot;
