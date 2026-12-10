@@ -207,7 +207,7 @@ export class SnowballGame {
     // The approved 3D knitted glove + sleeve, gripping the handle at the shovel's origin; turned about the handle so the
     // arm runs back toward the lower right of the screen.
     const AS = 1.4;                                       // bigger hand in view; pole radius scaled so the fist still closes on the handle
-    const arm = makeGloveArm({ sleeveLen: 0.6, pole: 0.019 / AS }); arm.scale.setScalar(AS); shovel.add(arm);
+    const arm = makeGloveArm({ sleeveLen: 1.5, pole: 0.019 / AS }); arm.scale.setScalar(AS); shovel.add(arm);   // long sleeve: its end never shows, even when the dig lifts the arm
     const want = new THREE.Vector3(1, -0.6, 0).applyQuaternion(shovel.quaternion.clone().invert());
     arm.rotation.y = Math.atan2(-want.z, want.x);
     const load = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), m.snow);     // a scoop of snow on the blade
