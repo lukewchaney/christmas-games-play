@@ -1,0 +1,164 @@
+// Sound for the whole collection: every effect is made with the Web Audio API (no sound files),
+// plus a music-box "Jingle Bells" (public domain, 1857) that loops softly.
+
+let ctx = null, master = null, sfxBus = null, musicBus = null, noiseBuf = null;
+let musicOn = localStorage.getItem('mb_music') !== 'off';
+
+function ensure() {
+  if (ctx) return true;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  ctx = new AC();
+  master = ctx.createGain(); master.gain.value = 0.8; master.connect(ctx.destination);
+  sfxBus = ctx.createGain(); sfxBus.gain.value = 0.9; sfxBus.connect(master);
+  musicBus = ctx.createGain(); musicBus.gain.value = 0.0; musicBus.connect(master);
+  // A short white-noise buffer reused by every crunchy sound.
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1.5, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return true;
+}
+
+function noise(t, dur, { type = 'bandpass', f0 = 1200, f1 = null, q = 1, vol = 0.5, attack = 0.005 } = {}) {
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+  const filt = ctx.createBiquadFilter(); filt.type = type; filt.Q.value = q;
+  filt.frequency.setValueAtTime(f0, t);
+  if (f1) filt.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(filt); filt.connect(g); g.connect(sfxBus);
+  src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+}
+
+function tone(t, freq, dur, { type = 'sine', vol = 0.3, attack = 0.004, bus = null, f1 = null } = {}) {
+  const o = ctx.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(bus || sfxBus);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+
+// A soft bell: fundamental plus a quiet bright partial, long gentle decay.
+function bell(t, freq, dur, vol, bus) {
+  tone(t, freq, dur, { vol, attack: 0.006, bus });
+  tone(t, freq * 2.01, dur * 0.45, { vol: vol * 0.25, attack: 0.004, bus });
+  tone(t, freq * 3.0, dur * 0.2, { vol: vol * 0.08, attack: 0.003, bus });
+}
+
+export const Sfx = {
+  unlock() { if (ensure() && ctx.state === 'suspended') ctx.resume(); },
+  play(name, vol = 1) {
+    if (!ensure() || vol <= 0.01) return;
+    const t = ctx.currentTime;
+    switch (name) {
+      case 'throw': noise(t, 0.22, { f0: 600, f1: 2400, q: 0.8, vol: 0.25 * vol, attack: 0.03 }); break;
+      case 'gather':
+        for (let i = 0; i < 3; i++) noise(t + i * 0.12, 0.1, { f0: 900 + i * 300, q: 1.2, vol: 0.3 * vol });
+        break;
+      case 'splat':
+        noise(t, 0.18, { type: 'lowpass', f0: 1800, f1: 300, q: 0.7, vol: 0.45 * vol });
+        tone(t, 140, 0.12, { vol: 0.2 * vol, f1: 70 });
+        break;
+      case 'hitme':
+        noise(t, 0.3, { type: 'lowpass', f0: 2200, f1: 250, q: 0.7, vol: 0.6 * vol });
+        tone(t, 110, 0.2, { vol: 0.35 * vol, f1: 55 });
+        break;
+      case 'hitmarker': tone(t, 880, 0.08, { vol: 0.12 * vol, type: 'triangle' }); tone(t + 0.05, 1320, 0.1, { vol: 0.1 * vol, type: 'triangle' }); break;
+      case 'icicle':
+        [2093, 2637, 3136].forEach((f, i) => tone(t + i * 0.05, f, 0.5, { vol: 0.07 * vol }));
+        break;
+      case 'shatter':
+        noise(t, 0.35, { type: 'highpass', f0: 3000, q: 0.5, vol: 0.35 * vol });
+        [2349, 2793, 3520, 4186].forEach((f, i) => tone(t + i * 0.03, f, 0.35, { vol: 0.06 * vol }));
+        break;
+      case 'swing': noise(t, 0.18, { f0: 400, f1: 1600, q: 1.5, vol: 0.2 * vol, attack: 0.04 }); break;
+      case 'build':
+        for (let i = 0; i < 4; i++) noise(t + i * 0.14, 0.12, { type: 'lowpass', f0: 1400, q: 0.9, vol: 0.35 * vol });
+        break;
+      case 'scoop': noise(t, 0.3, { type: 'lowpass', f0: 1600, f1: 400, q: 0.8, vol: 0.4 * vol }); break;
+      case 'jump': noise(t, 0.08, { type: 'lowpass', f0: 900, q: 0.8, vol: 0.12 * vol }); break;
+      case 'step': noise(t, 0.07, { type: 'lowpass', f0: 1100 + Math.random() * 400, q: 0.9, vol: 0.06 * vol }); break;
+      case 'frozen':
+        [1568, 1319, 1047, 784].forEach((f, i) => bell(t + i * 0.12, f, 0.6, 0.08 * vol, sfxBus));
+        break;
+      case 'ko':
+        [784, 988, 1175, 1568].forEach((f, i) => bell(t + i * 0.08, f, 0.7, 0.07 * vol, sfxBus));
+        break;
+      case 'win':
+        [523, 659, 784, 1047, 784, 1047, 1319, 1568].forEach((f, i) => bell(t + i * 0.13, f, 1.1, 0.09 * vol, sfxBus));
+        break;
+      case 'lose':
+        [784, 659, 523, 392].forEach((f, i) => bell(t + i * 0.22, f, 1.0, 0.08 * vol, sfxBus));
+        break;
+      case 'click': tone(t, 1200, 0.06, { vol: 0.06 * vol, type: 'triangle' }); break;
+      case 'count': bell(t, 1047, 0.5, 0.09 * vol, sfxBus); break;
+      case 'go': bell(t, 1568, 0.9, 0.1 * vol, sfxBus); bell(t + 0.06, 2093, 0.9, 0.06 * vol, sfxBus); break;
+    }
+  },
+};
+
+// ---- Music box: Jingle Bells chorus, C major. [midi note, beats]
+const N = { C4: 60, D4: 62, E4: 64, F4: 65, G4: 67, A4: 69, B4: 71, C5: 72 };
+const MELODY = [
+  ['E4', 1], ['E4', 1], ['E4', 2], ['E4', 1], ['E4', 1], ['E4', 2],
+  ['E4', 1], ['G4', 1], ['C4', 1.5], ['D4', 0.5], ['E4', 4],
+  ['F4', 1], ['F4', 1], ['F4', 1.5], ['F4', 0.5], ['F4', 1], ['E4', 1], ['E4', 1], ['E4', 0.5], ['E4', 0.5],
+  ['E4', 1], ['D4', 1], ['D4', 1], ['E4', 1], ['D4', 2], ['G4', 2],
+  ['E4', 1], ['E4', 1], ['E4', 2], ['E4', 1], ['E4', 1], ['E4', 2],
+  ['E4', 1], ['G4', 1], ['C4', 1.5], ['D4', 0.5], ['E4', 4],
+  ['F4', 1], ['F4', 1], ['F4', 1.5], ['F4', 0.5], ['F4', 1], ['E4', 1], ['E4', 1], ['E4', 0.5], ['E4', 0.5],
+  ['G4', 1], ['G4', 1], ['F4', 1], ['D4', 1], ['C4', 4],
+];
+// One bass note per bar (16 bars).
+const BASS = [48, 48, 48, 48, 53, 48, 50, 43, 48, 48, 48, 48, 53, 48, 43, 48];
+const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
+
+let musicTimer = null, nextNoteTime = 0, noteIdx = 0, beatPos = 0, musicVol = 0.32;
+const BEAT = 60 / 126;
+
+function scheduleMusic() {
+  while (nextNoteTime < ctx.currentTime + 0.25) {
+    const [name, beats] = MELODY[noteIdx];
+    bell(nextNoteTime, midiHz(N[name] + 12), Math.max(0.9, beats * BEAT * 1.6), 0.16, musicBus);
+    // Bass + a soft chord tone at the start of each bar.
+    if (Math.abs(beatPos % 4) < 1e-6) {
+      const bar = Math.floor(beatPos / 4) % BASS.length;
+      bell(nextNoteTime, midiHz(BASS[bar]), 1.8, 0.1, musicBus);
+      bell(nextNoteTime + BEAT * 2, midiHz(BASS[bar] + 7), 1.2, 0.05, musicBus);
+    }
+    nextNoteTime += beats * BEAT;
+    beatPos += beats;
+    noteIdx++;
+    if (noteIdx >= MELODY.length) { noteIdx = 0; beatPos = 0; nextNoteTime += BEAT * 4; } // a bar of rest
+  }
+}
+
+export const Music = {
+  isOn() { return musicOn; },
+  setVolume(v) { musicVol = v; if (ctx && musicOn) musicBus.gain.setTargetAtTime(v, ctx.currentTime, 0.4); },
+  start() {
+    if (!ensure() || !musicOn) return;
+    if (ctx.state === 'suspended') ctx.resume();
+    musicBus.gain.setTargetAtTime(musicVol, ctx.currentTime, 0.4);
+    if (musicTimer) return;
+    nextNoteTime = ctx.currentTime + 0.1; noteIdx = 0; beatPos = 0;
+    musicTimer = setInterval(scheduleMusic, 80);
+  },
+  stop() {
+    if (!ctx) return;
+    musicBus.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+    clearInterval(musicTimer); musicTimer = null;
+  },
+  toggle() {
+    musicOn = !musicOn;
+    localStorage.setItem('mb_music', musicOn ? 'on' : 'off');
+    if (musicOn) this.start(); else this.stop();
+    return musicOn;
+  },
+};

@@ -1,0 +1,872 @@
+// Snowball Fight: first-person snowball battle against NPCs (free-for-all or teams).
+import * as THREE from 'three';
+import { makeMaterials, setupSky, Snowfall, makePerson, SKIN_TONES, twinkleLights } from '../shared/winter.js';
+import { Sfx, Music } from '../shared/audio.js';
+import { World, MAPS } from './maps.js';
+import { PixelPass } from '../shared/pixel.js';
+import { initNpc, updateNpc, npcOnHit } from './npc.js';
+
+export const CFG = {
+  walk: 5.2, crouchWalk: 2.4, accel: 38, airAccel: 9, jumpV: 5.4, gravity: 14,
+  standH: 1.8, crouchH: 1.35, eyeStand: 1.62, eyeCrouch: 1.12, radius: 0.36, hitR: 0.4,
+  throwSpeed: 21, ballR: 0.11, ballGravity: 9.8,
+  reach: 3.6, buildReach: 5, maxSnow: 3,
+  gatherTime: 0.55, icicleTime: 0.35, buildTime: 0.7, throwCd: 0.45, swingTime: 0.4, icicleRange: 2.4,
+  respawnTime: 4, icicleRespawn: 25, icicleCold: 5, snowballCold: 1,
+};
+
+export const TEAMS = {
+  A: { name: 'Red Team', coat: 0xc0392b, scarf: 0xf3f3f3, css: '#ff6b6b' },
+  B: { name: 'Green Team', coat: 0x23804c, scarf: 0xf3f3f3, css: '#5fd38d' },
+};
+const FFA_COATS = [0xc0392b, 0x23804c, 0x2f6fd0, 0x8e44ad, 0xe67e22, 0x16a085, 0xd4ac0d, 0x6d7b8d, 0xc2185b, 0x795548, 0x1abc9c, 0x34495e];
+const HATS = [0xffffff, 0xc0392b, 0x2e8b57, 0xf2c14e, 0x2f6fd0, 0xe8e8e8];
+const SCARVES = [0xc0392b, 0x2e8b57, 0xf2c14e, 0x2f6fd0, 0xffffff, 0x8e44ad];
+const NAMES = ['Holly', 'Jasper', 'Noel', 'Ivy', 'Clara', 'Fred', 'Tinsel Tim', 'Nutmeg', 'Pip', 'Juniper', 'Gus', 'Belle',
+  'Robin', 'Hazel', 'Otto', 'Mitzi', 'Rudy', 'Poppy', 'Bram', 'Elsie', 'Comet', 'Frosty Fran', 'Sprout', 'Cocoa'];
+
+const V = () => new THREE.Vector3();
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const css = hex => '#' + hex.toString(16).padStart(6, '0');
+
+class Fighter {
+  constructor(game, o) {
+    this.game = game;
+    this.id = o.id; this.name = o.name; this.team = o.team; this.isPlayer = !!o.isPlayer;
+    this.coat = o.coat; this.color = o.color;
+    this.pos = V(); this.vel = V(); this.wish = V();
+    this.yaw = 0; this.pitch = 0; this.crouch = false; this.crouchT = 0; this.onGround = true; this.wantJump = false;
+    this.cold = 0; this.lives = game.opts.lives; this.out = false; this.eliminated = false; this.respawnT = 0;
+    this.snow = 0; this.icicle = 0; this.slot = 0;
+    this.action = null; this.actionT = 0; this.actionDur = 0; this.actionData = null;
+    this.throwCd = 0; this.swingT = 0; this.swingHit = -1; this.throwAnim = 0; this.hitFlash = 0; this.fallT = 0; this.animT = 0;
+    this.stats = { hits: 0, outs: 0, frozen: 0 }; this.place = 0; this.lastHitBy = null;
+    if (!this.isPlayer) {
+      this.model = makePerson({ coat: o.coat, hat: o.hat, scarf: o.scarf, skin: o.skin });
+      this.model.root.scale.setScalar(0.92);
+      this.model.root.rotation.order = 'YXZ';
+      game.scene.add(this.model.root);
+      this.items = makeHeldItems(game.mats);
+      this.model.hand.add(this.items.group);
+    }
+  }
+  get height() { return lerp(CFG.standH, CFG.crouchH, this.crouchT); }
+  get eye() { return this.pos.y + lerp(CFG.eyeStand, CFG.eyeCrouch, this.crouchT); }
+  get busy() { return this.action !== null; }
+  aimDir(out) { const cp = Math.cos(this.pitch); return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp); }
+  forward(out) { return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
+}
+
+// Small snowball / icicle / shovel that NPCs hold in their right mitten.
+function makeHeldItems(m) {
+  const group = new THREE.Group();
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), m.snow); ball.position.y = -0.05; group.add(ball);
+  const ice = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.6, 6), m.icicle); ice.position.set(0, -0.3, 0); ice.rotation.x = Math.PI; group.add(ice);   // held like a club, along the arm
+  const shovel = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 6), m.wood); handle.position.y = -0.2; shovel.add(handle);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.36, 0.04), m.red); blade.position.y = -0.8; shovel.add(blade);
+  group.add(shovel);
+  return { group, ball, ice, shovel };
+}
+
+class Particles {
+  constructor(scene, tex, n = 700) {
+    this.n = n; this.i = 0;
+    this.pos = new Float32Array(n * 3).fill(-999); this.vel = new Float32Array(n * 3); this.life = new Float32Array(n);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.14, map: tex, transparent: true, depthWrite: false, color: 0xf4f9ff }));
+    this.points.frustumCulled = false; scene.add(this.points);
+  }
+  burst(p, count = 14, speed = 3, up = 2.5) {
+    for (let k = 0; k < count; k++) {
+      const i = this.i = (this.i + 1) % this.n, j = i * 3;
+      this.pos[j] = p.x; this.pos[j + 1] = p.y; this.pos[j + 2] = p.z;
+      this.vel[j] = (Math.random() - 0.5) * speed; this.vel[j + 1] = Math.random() * up; this.vel[j + 2] = (Math.random() - 0.5) * speed;
+      this.life[i] = 0.5 + Math.random() * 0.5;
+    }
+  }
+  update(dt) {
+    for (let i = 0; i < this.n; i++) {
+      if (this.life[i] <= 0) continue;
+      const j = i * 3;
+      this.life[i] -= dt;
+      this.vel[j + 1] -= 9 * dt;
+      this.pos[j] += this.vel[j] * dt; this.pos[j + 1] += this.vel[j + 1] * dt; this.pos[j + 2] += this.vel[j + 2] * dt;
+      if (this.pos[j + 1] < 0.02) { this.pos[j + 1] = 0.02; this.vel[j] *= 0.5; this.vel[j + 2] *= 0.5; this.vel[j + 1] = 0; }
+      if (this.life[i] <= 0) this.pos[j + 1] = -999;
+    }
+    this.points.geometry.attributes.position.needsUpdate = true;
+  }
+}
+
+function raySphere(o, d, c, r) {
+  const ox = o.x - c.x, oy = o.y - c.y, oz = o.z - c.z;
+  const b = ox * d.x + oy * d.y + oz * d.z, cc = ox * ox + oy * oy + oz * oz - r * r;
+  const disc = b * b - cc;
+  if (disc < 0) return Infinity;
+  const t = -b - Math.sqrt(disc);
+  return t >= 0 ? t : Infinity;
+}
+
+export class SnowballGame {
+  constructor(opts, onExit) {
+    this.opts = opts; this.onExit = onExit;
+    this.root = document.getElementById('game-root');
+    this.$ = id => document.getElementById(id);
+    this.keys = new Set();
+    this.state = 'countdown'; this.stateT = 3.6; this.lastCount = 4;
+    this.paused = true; this.time = 0;
+    this.projectiles = []; this.feedItems = [];
+    this.tmpO = V(); this.tmpD = V(); this.tmpV = V();
+    this.hintText = ''; this.hintT = 0;
+    this.spectate = 0; this.showScores = false;
+    this._hudCache = {};
+    this.stepT = 0;
+
+    this.setupRenderer();
+    this.setupWorld();
+    this.setupViewModel();
+    this.setupFighters();
+    this.bindInput();
+    this.setupHud();
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  // ---------- setup ----------
+  setupRenderer() {
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    r.setSize(window.innerWidth, window.innerHeight);
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+    r.autoClear = false;
+    this.pixel = new PixelPass(r, { lines: this.opts.pixelLines || 540 });
+    this.canvas = r.domElement; this.canvas.id = 'game-canvas';
+    this.root.prepend(this.canvas);
+    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 500);
+    this.camera.rotation.order = 'YXZ';
+    this.onResize = () => {
+      r.setSize(window.innerWidth, window.innerHeight); this.pixel.resize();
+      this.camera.aspect = this.vcam.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix(); this.vcam.updateProjectionMatrix();
+    };
+    window.addEventListener('resize', this.onResize);
+  }
+
+  setupWorld() {
+    const scene = this.scene = new THREE.Scene();
+    this.mats = makeMaterials();
+    const map = MAPS[this.opts.map];
+    setupSky(scene, map.sky);
+    this.world = new World(scene, this.mats);
+    map.build(this.world);
+    this.snowfall = new Snowfall(scene, this.mats);
+    this.particles = new Particles(scene, this.mats.dot);
+    this.ballGeo = new THREE.SphereGeometry(CFG.ballR, 10, 8);
+  }
+
+  setupViewModel() {
+    const vs = this.vscene = new THREE.Scene();
+    vs.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.7));
+    const dl = new THREE.DirectionalLight(0xfff0dd, 1.5); dl.position.set(1, 2, 1); vs.add(dl);
+    this.vcam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 10);
+    const m = this.mats;
+    const coatHex = 0x4e5f45;
+    const rig = this.vrig = new THREE.Group(); vs.add(rig);
+    const coat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.85 });
+    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.55), coat); sleeve.position.set(0.05, -0.06, 0.27); rig.add(sleeve);
+    const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.06), m.white); cuff.position.set(0.04, -0.04, 0.02); rig.add(cuff);
+    const mitten = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshStandardMaterial({ color: 0xc62a2a, roughness: 0.9 }));
+    mitten.scale.set(1, 0.9, 1.2); mitten.position.set(0.02, 0, -0.04); rig.add(mitten);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10), m.snow); ball.position.set(0.0, 0.07, -0.09); rig.add(ball);
+    const ice = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.45, 8), m.icicle); ice.geometry.translate(0, 0.2, 0); ice.position.set(0.01, 0.02, -0.06); ice.rotation.x = -0.45;   // upright, like a club rig.add(ice);
+    const shovel = new THREE.Group(); shovel.position.set(0.02, 0, -0.04); shovel.rotation.x = -Math.PI / 2 - 0.55; rig.add(shovel);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 8), m.wood); handle.position.y = 0.3; shovel.add(handle);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 0.03), m.red); blade.position.y = 0.85; blade.rotation.x = 0.4; shovel.add(blade);
+    this.vm = { ball, ice, shovel, base: new THREE.Vector3(0.27, -0.27, -0.52), bob: 0, switchT: 0 };
+    rig.position.copy(this.vm.base);
+
+    // Pixel-art hand sprites (960x540 layers made like Dragon King's hands). Each is a screen-space plane inside a group
+    // whose origin is the fist, so swings turn around the hand; anchored bottom-right, moved in whole sprite pixels.
+    this.sscene = new THREE.Scene();
+    this.scam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
+    const W = 2 * 16 / 9;
+    const mk = (file, fx, fy) => {                       // fx, fy = fist centre in the 960x540 layer
+      const tex = new THREE.TextureLoader().load('assets/hand/' + file + '.png');
+      tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
+      const grp = new THREE.Group(), px = (fx / 960 - 0.5) * W, py = (0.5 - fy / 540) * 2;
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.5, toneMapped: false }));
+      mesh.position.set(-px, -py, 0); grp.add(mesh); grp.userData.pivot = [px, py]; grp.visible = false;
+      this.sscene.add(grp); return grp;
+    };
+    this.hands = { snowball: mk('snowball', 779, 384), icicle: mk('icicle', 762, 356) };
+  }
+
+  setupFighters() {
+    const o = this.opts, fighters = this.fighters = [];
+    let id = 0, names = [...NAMES].sort(() => Math.random() - 0.5);
+    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+    const player = this.player = new Fighter(this, { id: id++, name: 'You', team: o.mode === 'teams' ? 'A' : 'P0', isPlayer: true, color: o.mode === 'teams' ? TEAMS.A.css : '#ffe27a' });
+    fighters.push(player);
+    const addNpc = (team, coat, color) => {
+      const f = new Fighter(this, { id: id, name: names[id % names.length], team, coat, color, hat: pick(HATS), scarf: o.mode === 'teams' ? TEAMS[team].scarf : pick(SCARVES), skin: pick(SKIN_TONES) });
+      id++;
+      initNpc(f, o.difficulty);
+      fighters.push(f);
+    };
+    if (o.mode === 'teams') {
+      for (let i = 0; i < o.allies; i++) addNpc('A', TEAMS.A.coat, TEAMS.A.css);
+      for (let i = 0; i < o.enemies; i++) addNpc('B', TEAMS.B.coat, TEAMS.B.css);
+    } else {
+      for (let i = 0; i < o.bots; i++) { const c = FFA_COATS[(i + 1) % FFA_COATS.length]; addNpc('P' + (i + 1), c, css(c)); }
+    }
+    // starting positions
+    const used = { A: 0, B: 0, all: 0 };
+    const all = [...this.world.spawns.all].sort(() => Math.random() - 0.5);
+    for (const f of fighters) {
+      let s;
+      if (o.mode === 'teams') { const list = this.world.spawns[f.team]; s = list[used[f.team]++ % list.length]; }
+      else s = all[used.all++ % all.length];
+      this.placeAt(f, s);
+    }
+  }
+
+  placeAt(f, s) {
+    f.pos.set(s.x + (Math.random() - 0.5) * 0.4, 0, s.z + (Math.random() - 0.5) * 0.4);
+    f.vel.set(0, 0, 0); f.yaw = s.yaw; f.pitch = 0;
+    f.cold = 0; f.out = false; f.fallT = 0; f.snow = 0; f.icicle = 0; f.slot = 0; f.action = null; f.crouch = false; f.crouchT = 0;
+    if (f.model) { f.model.root.visible = true; f.model.root.rotation.x = 0; }
+    if (f.ai) f.ai.reset = true;
+  }
+
+  // Respawn at the spot that is farthest from enemies.
+  respawn(f) {
+    const list = this.opts.mode === 'teams' ? this.world.spawns[f.team] : this.world.spawns.all;
+    let best = list[0], bestD = -1;
+    for (const s of list) {
+      let d = Infinity;
+      for (const e of this.fighters) if (!e.out && this.isEnemy(f, e)) d = Math.min(d, (e.pos.x - s.x) ** 2 + (e.pos.z - s.z) ** 2);
+      if (d > bestD) { bestD = d; best = s; }
+    }
+    this.placeAt(f, best);
+  }
+
+  // ---------- input ----------
+  bindInput() {
+    const c = this.canvas;
+    this.onKeyDown = e => {
+      if (e.code === 'Tab') { e.preventDefault(); this.showScores = true; }
+      if (e.repeat) return;
+      this.keys.add(e.code);
+      const p = this.player;
+      if (e.code === 'KeyC') { p.crouch = !p.crouch; }
+      if (e.code === 'Space') { if (p.crouch) p.crouch = false; else p.wantJump = true; }
+      if (e.code.startsWith('Digit')) { const n = +e.code.slice(5) - 1; if (n >= 0 && n < 3) this.selectSlot(p, n); }
+      if (e.code === 'KeyM') Music.toggle();
+      if (e.code === 'Enter' && this.player.eliminated && this.state === 'play') this.endMatch(true);
+    };
+    this.onKeyUp = e => { this.keys.delete(e.code); if (e.code === 'Tab') this.showScores = false; };
+    this.onMouseMove = e => {
+      if (document.pointerLockElement !== c) return;
+      const s = 0.0022 * this.opts.sensitivity;
+      const p = this.player;
+      p.yaw -= e.movementX * s;
+      p.pitch = clamp(p.pitch - e.movementY * s, -1.45, 1.45);
+    };
+    this.onMouseDown = e => {
+      if (document.pointerLockElement !== c) { if (this.state !== 'over') c.requestPointerLock(); return; }
+      Sfx.unlock();
+      if (this.player.eliminated) { this.spectate++; return; }
+      if (e.button === 0) this.primary(this.player);
+      if (e.button === 2) this.secondary(this.player);
+    };
+    this.onWheel = e => { if (document.pointerLockElement === c) this.selectSlot(this.player, (this.player.slot + (e.deltaY > 0 ? 1 : 2)) % 3); };
+    this.onLockChange = () => {
+      const locked = document.pointerLockElement === c;
+      if (!locked && this.state !== 'over') this.setPaused(true);
+      if (locked) this.setPaused(false);
+    };
+    this.onContext = e => e.preventDefault();
+    document.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('mousemove', this.onMouseMove);
+    c.addEventListener('mousedown', this.onMouseDown);
+    document.addEventListener('wheel', this.onWheel, { passive: true });
+    document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('contextmenu', this.onContext);
+  }
+
+  setPaused(p) {
+    this.paused = p;
+    this.$('sb-pause').classList.toggle('hidden', !p);
+    this.keys.clear();
+  }
+
+  selectSlot(f, n) {
+    if (f.slot === n || f.busy) return;
+    f.slot = n;
+    if (f.isPlayer) this.vm.switchT = 1;
+  }
+
+  // ---------- actions (shared by player and NPCs) ----------
+  aimTarget(f) {
+    const o = this.tmpO.set(f.pos.x, f.eye, f.pos.z), d = f.aimDir(this.tmpD);
+    const r = { icicle: null, wall: null, snow: null, build: null, ice: false };
+    let icT = CFG.reach, ic = null;
+    for (const c of this.world.icicles) {
+      if (!c.available) continue;
+      const t = raySphere(o, d, c.pos, 0.38);
+      if (t < icT) { icT = t; ic = c; }
+    }
+    const hit = this.world.raycast(o, d, CFG.buildReach);
+    if (ic && (!hit || hit.t > icT)) { r.icicle = ic; return r; }
+    if (!hit) return r;
+    if (hit.box && hit.box.wall && hit.t <= CFG.reach) r.wall = hit.box;
+    const ice = hit.ground && this.world.onIce(hit.point.x, hit.point.z);
+    r.ice = ice && hit.t <= CFG.reach;
+    if (((hit.ground && !ice) || (hit.box && hit.box.snow)) && hit.t <= CFG.reach) r.snow = hit.point;
+    if (hit.ground && !ice) r.build = hit.point;
+    return r;
+  }
+
+  startAction(f, name, dur, data = null) {
+    f.action = name; f.actionT = 0; f.actionDur = dur; f.actionData = data;
+    if (name === 'gather') this.sound('gather', f);
+    if (name === 'build') this.sound('build', f);
+  }
+
+  primary(f) {
+    if (f.out || f.busy || this.state !== 'play') return false;
+    if (f.slot === 0) {
+      if (f.snow > 0 && f.throwCd <= 0) { this.throwSnowball(f); return true; }
+      if (f.snow === 0 && f.isPlayer) this.hint('No snowballs! Right-click the snow to make one.');
+    } else if (f.slot === 1) {
+      if (f.icicle > 0 && f.swingT <= 0) { this.swingIcicle(f); return true; }
+      if (f.icicle === 0 && f.isPlayer) this.hint('No icicle. Right-click one hanging from a roof or tree, then bonk someone with it.');
+    } else {
+      const a = this.aimTarget(f);
+      if (a.wall) { this.world.removeWall(a.wall); this.particles.burst(this.tmpO.copy(a.wall.mesh.position), 30, 4, 3); this.sound('scoop', f); return true; }
+      if (f.isPlayer) this.hint('Right-click the snow to build a wall. Left-click a wall to knock it down.');
+    }
+    return false;
+  }
+
+  secondary(f) {
+    if (f.out || f.busy || this.state !== 'play') return false;
+    const a = this.aimTarget(f);
+    if (a.icicle) {
+      if (f.icicle > 0) { if (f.isPlayer) this.hint('You can only carry one icicle.'); return false; }
+      this.startAction(f, 'icicle', CFG.icicleTime, a.icicle); return true;
+    }
+    if (f.slot === 2) {
+      if (!a.build) { if (f.isPlayer) this.hint(a.ice ? "You can't build on ice." : 'Aim at the snowy ground to build a wall.'); return false; }
+      const fwd = f.forward(this.tmpV);
+      let x = a.build.x, z = a.build.z;
+      const dx = x - f.pos.x, dz = z - f.pos.z, dist = Math.hypot(dx, dz);
+      if (dist < 1.5) { x = f.pos.x + fwd.x * 1.5; z = f.pos.z + fwd.z * 1.5; }
+      const alongX = Math.abs(fwd.z) >= Math.abs(fwd.x);
+      if (!this.wallSpotFree(x, z, alongX)) { if (f.isPlayer) this.hint('No room for a wall there.'); return false; }
+      this.startAction(f, 'build', CFG.buildTime, { x, z, alongX }); return true;
+    }
+    if (a.snow) {
+      if (f.snow >= CFG.maxSnow) { if (f.isPlayer) this.hint('Your hands are full: 3 snowballs.'); return false; }
+      this.startAction(f, 'gather', CFG.gatherTime); return true;
+    }
+    if (f.isPlayer) this.hint(a.ice ? "That's ice. Find some snow!" : 'Look down at the snow to make a snowball.');
+    return false;
+  }
+
+  wallSpotFree(x, z, alongX) {
+    if (!this.world.wallFits(x, z, alongX)) return false;
+    const hx = (alongX ? 2.2 : 0.6) / 2 + CFG.radius, hz = (alongX ? 0.6 : 2.2) / 2 + CFG.radius;
+    return !this.fighters.some(g => !g.out && Math.abs(g.pos.x - x) < hx && Math.abs(g.pos.z - z) < hz);
+  }
+
+  finishAction(f) {
+    const a = f.action, data = f.actionData;
+    f.action = null;
+    if (a === 'gather') { f.snow = Math.min(CFG.maxSnow, f.snow + 1); this.selectSlot(f, 0); }
+    else if (a === 'icicle') {
+      if (data.available) {
+        data.available = false; data.mesh.visible = false; data.respawn = CFG.icicleRespawn;
+        f.icicle = 1; this.selectSlot(f, 1); this.sound('icicle', f);
+      }
+    } else if (a === 'build') {
+      if (this.wallSpotFree(data.x, data.z, data.alongX)) {
+        this.world.addSnowWall(data.x, data.z, data.alongX, f);
+        this.particles.burst(this.tmpO.set(data.x, 0.6, data.z), 20, 3, 2);
+      }
+    }
+  }
+
+  throwSnowball(f) {
+    f.snow--; f.throwCd = CFG.throwCd; f.throwAnim = 1;
+    const d = f.aimDir(V());
+    const right = V().set(Math.cos(f.yaw), 0, -Math.sin(f.yaw));
+    const p = V().set(f.pos.x, f.eye - 0.1, f.pos.z).addScaledVector(d, 0.45).addScaledVector(right, 0.15);
+    if (this.world.solidAt(p)) p.set(f.pos.x, f.eye - 0.1, f.pos.z);
+    const v = d.multiplyScalar(CFG.throwSpeed);
+    v.x += f.vel.x * 0.3; v.z += f.vel.z * 0.3;
+    const mesh = new THREE.Mesh(this.ballGeo, this.mats.snow); mesh.castShadow = true;
+    mesh.position.copy(p); this.scene.add(mesh);
+    this.projectiles.push({ pos: p, vel: v, owner: f, mesh, life: 5 });
+    this.sound('throw', f);
+    if (f.snow === 0 && !f.isPlayer && f.icicle) this.selectSlot(f, 1);
+  }
+
+  swingIcicle(f) { f.swingT = CFG.swingTime; f.swingHit = 0.12; this.sound('swing', f); }
+
+  resolveSwing(f) {
+    const fwd = f.forward(V());
+    let best = null, bestD = CFG.icicleRange;
+    for (const e of this.fighters) {
+      if (e === f || e.out || !this.isEnemy(f, e)) continue;
+      const dx = e.pos.x - f.pos.x, dz = e.pos.z - f.pos.z, d = Math.hypot(dx, dz);
+      if (d > bestD || Math.abs(e.pos.y - f.pos.y) > 1.2) continue;
+      if ((dx * fwd.x + dz * fwd.z) / (d || 1) < 0.5) continue;
+      best = e; bestD = d;
+    }
+    if (!best) return;
+    f.icicle = 0;
+    this.particles.burst(V().set(best.pos.x, best.pos.y + 1.2, best.pos.z), 26, 4, 3);
+    this.sound('shatter', best);
+    this.applyCold(best, CFG.icicleCold, f, 'icicle');
+    if (f.snow > 0) this.selectSlot(f, 0);
+  }
+
+  isEnemy(a, b) { return a !== b && a.team !== b.team; }
+
+  applyCold(t, amount, by, kind) {
+    if (t.out || this.state !== 'play') return;
+    t.cold = Math.min(this.opts.maxCold, t.cold + amount);
+    t.hitFlash = 1; t.lastHitBy = by;
+    by.stats.hits++;
+    if (by.isPlayer) { this.$('sb-hitmarker').classList.remove('show'); void this.$('sb-hitmarker').offsetWidth; this.$('sb-hitmarker').classList.add('show'); Sfx.play('hitmarker'); }
+    if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); }
+    if (t.ai) npcOnHit(this, t, by);
+    if (t.cold >= this.opts.maxCold) this.knockOut(t, by);
+  }
+
+  knockOut(t, by) {
+    t.out = true; t.lives--; t.stats.frozen++; by.stats.outs++;
+    t.action = null; t.snow = 0; t.icicle = 0; t.fallT = 0; t.crouch = false;
+    this.feed(by, t);
+    if (t.isPlayer) Sfx.play('frozen'); else if (by.isPlayer) Sfx.play('ko');
+    if (t.lives > 0) t.respawnT = CFG.respawnTime;
+    else { t.eliminated = true; t.place = this.fighters.filter(f => !f.eliminated).length + 1; }
+    if (t.isPlayer) this.toast(t.lives > 0 ? 'Brrr! You froze!' : "You're out!", t.lives > 0 ? `Back in the fight in ${CFG.respawnTime} seconds` : 'Click to watch others · Enter for results', 2.5);
+    this.checkEnd();
+  }
+
+  checkEnd() {
+    if (this.state !== 'play') return;
+    const left = this.fighters.filter(f => !f.eliminated);
+    if (this.opts.mode === 'teams') {
+      const a = left.filter(f => f.team === 'A').length, b = left.filter(f => f.team === 'B').length;
+      if (a === 0 || b === 0) { this.winner = a > 0 ? 'A' : 'B'; this.endMatch(); }
+    } else if (left.length <= 1) {
+      if (left[0]) left[0].place = 1;
+      this.winner = left[0] || null; this.endMatch();
+    }
+  }
+
+  endMatch(early = false) {
+    this.state = 'over'; this.stateT = early ? 0.1 : 2.2;
+    if (early && this.opts.mode === 'teams') {
+      const n = t => this.fighters.filter(f => f.team === t && !f.eliminated).length;
+      this.winner = n('A') >= n('B') ? 'A' : 'B';
+    } else if (early) {
+      // rank the rest by lives then cold
+      const left = this.fighters.filter(f => !f.eliminated).sort((a, b) => b.lives - a.lives || a.cold - b.cold);
+      left.forEach((f, i) => f.place = i + 1);
+      this.winner = left[0] || null;
+    }
+  }
+
+  // ---------- simulation ----------
+  frame = (now) => {
+    this.raf = requestAnimationFrame(this.frame);
+    const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
+    if (!this.paused) this.update(dt);
+    this.render(dt);
+  };
+
+  update(dt) {
+    this.time += dt;
+    const p = this.player;
+    if (this.state === 'countdown') {
+      this.stateT -= dt;
+      const n = Math.ceil(this.stateT - 0.6);
+      if (n !== this.lastCount && n >= 1 && n <= 3) { this.lastCount = n; this.toast(String(n), '', 0.8); Sfx.play('count'); }
+      if (this.stateT <= 0.6 && this.lastCount !== 0) { this.lastCount = 0; this.toast('Snowball fight!', '', 1.2); Sfx.play('go'); }
+      if (this.stateT <= 0) this.state = 'play';
+    } else if (this.state === 'over') {
+      this.stateT -= dt;
+      if (this.stateT <= 0 && !this.resultsShown) this.showResults();
+    }
+    const live = this.state !== 'countdown';
+
+    // player intent
+    if (!p.out && live) {
+      const f = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+      const s = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+      const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
+      p.wish.set(fx * f + rx * s, 0, fz * f + rz * s);
+      if (p.wish.lengthSq() > 1) p.wish.normalize();
+    } else p.wish.set(0, 0, 0);
+
+    for (const f of this.fighters) {
+      if (!f.isPlayer && live && this.state === 'play' && !f.out) updateNpc(this, f, dt);
+      this.updateFighter(f, dt, live);
+    }
+    this.updateProjectiles(dt);
+    this.world.update(dt, this.time);
+    this.particles.update(dt);
+    this.snowfall.update(dt, this.camera.position);
+    if (Math.floor(this.time * 4) !== Math.floor((this.time - dt) * 4)) for (const l of this.world.lights) twinkleLights(l, this.time);
+  }
+
+  updateFighter(f, dt, live) {
+    f.throwCd -= dt; f.hitFlash = Math.max(0, f.hitFlash - dt * 3); f.throwAnim = Math.max(0, f.throwAnim - dt * 3.5);
+    if (f.swingT > 0) f.swingT -= dt;
+    if (f.swingHit > 0 && (f.swingHit -= dt) <= 0) { f.swingHit = -1; if (!f.out) this.resolveSwing(f); }
+    if (f.action) { f.actionT += dt; if (f.actionT >= f.actionDur) this.finishAction(f); }
+
+    if (f.out) {
+      f.fallT += dt;
+      f.wish.set(0, 0, 0);
+      if (!f.eliminated && this.state === 'play') { f.respawnT -= dt; if (f.respawnT <= 0) this.respawn(f); }
+    }
+    // crouch blend (being out = lying down, handled by the model)
+    f.crouchT = clamp(f.crouchT + (f.crouch || f.action === 'gather' ? 1 : -1) * dt * 7, 0, 1);
+
+    // horizontal movement
+    let speed = f.crouch ? CFG.crouchWalk : CFG.walk;
+    if (f.action === 'gather' || f.action === 'build') speed *= 0.25;
+    if (!live) speed = 0;
+    const tx = f.wish.x * speed, tz = f.wish.z * speed;
+    const acc = (f.onGround ? CFG.accel : CFG.airAccel) * dt;
+    const dvx = tx - f.vel.x, dvz = tz - f.vel.z, dl = Math.hypot(dvx, dvz);
+    if (dl > 0) { const k = Math.min(1, acc / dl); f.vel.x += dvx * k; f.vel.z += dvz * k; }
+    if (f.wantJump) { if (f.onGround && !f.out && live) { f.vel.y = CFG.jumpV; f.onGround = false; if (f.isPlayer) Sfx.play('jump'); } f.wantJump = false; }
+    f.vel.y -= CFG.gravity * dt;
+    const prevY = f.pos.y;
+    f.pos.x += f.vel.x * dt; f.pos.z += f.vel.z * dt;
+    this.world.collideCircle(f.pos, CFG.radius, f.pos.y + 0.38, f.pos.y + f.height);
+    f.pos.y += f.vel.y * dt;
+    const floor = this.world.floorAt(f.pos.x, f.pos.z, CFG.radius, Math.max(prevY, f.pos.y) + 0.38);
+    if (f.pos.y <= floor) { f.pos.y = floor; if (f.vel.y < 0) f.vel.y = 0; f.onGround = true; }
+    else f.onGround = f.pos.y - floor < 0.03;
+
+    if (f.isPlayer && f.onGround && !f.out && Math.hypot(f.vel.x, f.vel.z) > 1) {
+      this.stepT -= dt * Math.hypot(f.vel.x, f.vel.z) / 2.2;
+      if (this.stepT <= 0) { this.stepT = 1; Sfx.play('step'); }
+    }
+    if (f.model) this.updateModel(f, dt);
+  }
+
+  updateModel(f, dt) {
+    const P = f.model, c = f.crouchT;
+    P.root.position.copy(f.pos);
+    P.root.rotation.y = f.yaw;
+    P.hips.position.y = 0.8 - 0.45 * c;
+    P.legL.scale.y = P.legR.scale.y = 1 - 0.56 * c;
+    P.upper.rotation.x = -0.35 * c;
+    const sp = Math.hypot(f.vel.x, f.vel.z);
+    f.animT += dt * sp * 2.4;
+    const sw = Math.sin(f.animT) * Math.min(1, sp / 4) * 0.7;
+    P.legL.rotation.x = sw; P.legR.rotation.x = -sw;
+    P.armL.rotation.x = -sw * 0.8; P.armR.rotation.x = sw * 0.8;
+    P.armR.rotation.z = 0; P.armL.rotation.z = 0;
+    if (f.throwAnim > 0) P.armR.rotation.x = 2.7 * Math.sin(f.throwAnim * Math.PI);
+    if (f.swingT > 0) {
+      const s = 1 - f.swingT / CFG.swingTime;
+      P.armR.rotation.x = s < 0.3 ? lerp(0.6, 2.9, s / 0.3) : lerp(2.9, 0.5, (s - 0.3) / 0.7);
+    }
+    if (f.action === 'gather') { P.armL.rotation.x = P.armR.rotation.x = 0.9 + Math.sin(f.actionT * 18) * 0.15; }
+    if (f.action === 'build') { P.armL.rotation.x = P.armR.rotation.x = 0.7 + Math.sin(f.actionT * 14) * 0.4; }
+    if (f.action === 'icicle') { P.armR.rotation.x = 2.8; }
+    // held item
+    const it = f.items;
+    it.ball.visible = f.slot === 0 && f.snow > 0;
+    it.ice.visible = f.slot === 1 && f.icicle > 0;
+    it.shovel.visible = f.slot === 2;
+    // cold tint + hit flash
+    const k = f.cold / this.opts.maxCold;
+    for (const m of P.mats) { m.emissive.setRGB(0.12 * k + f.hitFlash * 0.5, 0.25 * k + f.hitFlash * 0.5, 0.45 * k + f.hitFlash * 0.5); }
+    // out: tip over, then (if eliminated) sink into the snow
+    if (f.out) {
+      P.root.rotation.x = Math.min(1, f.fallT * 2.5) * Math.PI / 2 * 0.95;
+      if (f.eliminated && f.fallT > 5) { P.root.position.y = f.pos.y - (f.fallT - 5) * 0.4; if (f.fallT > 7) P.root.visible = false; }
+    } else P.root.rotation.x = 0;
+  }
+
+  updateProjectiles(dt) {
+    const steps = 3, h = dt / steps, w = this.world, R = CFG.hitR + CFG.ballR;
+    for (const pr of this.projectiles) {
+      if (pr.dead) continue;
+      pr.life -= dt;
+      for (let s = 0; s < steps && !pr.dead; s++) {
+        pr.vel.y -= CFG.ballGravity * h;
+        pr.pos.addScaledVector(pr.vel, h);
+        for (const f of this.fighters) {
+          if (f === pr.owner || f.out) continue;
+          const dx = f.pos.x - pr.pos.x, dz = f.pos.z - pr.pos.z;
+          if (dx * dx + dz * dz > R * R || pr.pos.y < f.pos.y || pr.pos.y > f.pos.y + f.height + 0.05) continue;
+          this.splat(pr);
+          if (this.isEnemy(pr.owner, f)) this.applyCold(f, CFG.snowballCold, pr.owner, 'snowball');
+          break;
+        }
+        if (!pr.dead && (w.solidAt(pr.pos, 0.04) || pr.life <= 0)) this.splat(pr);
+      }
+      pr.mesh.position.copy(pr.pos);
+    }
+    if (this.projectiles.some(p => p.dead)) this.projectiles = this.projectiles.filter(p => !p.dead);
+  }
+
+  splat(pr) {
+    pr.dead = true; this.scene.remove(pr.mesh);
+    this.particles.burst(pr.pos, 16, 3.2, 2.5);
+    this.sound('splat', pr);
+  }
+
+  sound(name, at) {
+    const pos = at.pos;
+    const d = Math.hypot(pos.x - this.camera.position.x, pos.z - this.camera.position.z);
+    Sfx.play(name, at === this.player ? 1 : clamp(1.1 - d / 35, 0, 1));
+  }
+
+  // ---------- rendering + HUD ----------
+  render(dt) {
+    const p = this.player, cam = this.camera;
+    let viewer = p;
+    if (p.eliminated && p.fallT > 2) {
+      const alive = this.fighters.filter(f => !f.out);
+      if (alive.length) viewer = alive[this.spectate % alive.length];
+    }
+    if (viewer === p) {
+      if (p.out) {
+        const k = Math.min(1, p.fallT * 2);
+        cam.position.set(p.pos.x, lerp(p.eye, p.pos.y + 0.3, k), p.pos.z);
+        cam.rotation.set(lerp(p.pitch, 1.0, k), p.yaw, lerp(0, 0.5, k));
+      } else {
+        cam.position.set(p.pos.x, p.eye, p.pos.z);
+        cam.rotation.set(p.pitch, p.yaw, 0);
+      }
+    } else {
+      cam.position.set(viewer.pos.x, viewer.eye, viewer.pos.z);   // see through their eyes
+      cam.rotation.set(viewer.pitch * 0.5, viewer.yaw, 0);
+    }
+    if (this.spectating && this.spectating !== viewer && this.spectating.model && !this.spectating.eliminated) this.spectating.model.root.visible = true;
+    this.spectating = viewer !== p ? viewer : null;
+    if (this.spectating) this.spectating.model.root.visible = false;
+
+    this.updateViewModel(dt);
+    const r = this.renderer;
+    this.pixel.begin(cam);
+    r.render(this.scene, cam);
+    if (!p.out && this.state !== 'over' && !this.spectating) { this.pixel.overlay(); if (this.vrig.visible) r.render(this.vscene, this.vcam); r.render(this.sscene, this.scam); }
+    this.pixel.end();
+    this.updateHud(dt);
+  }
+
+  updateViewModel(dt) {
+    const p = this.player, vm = this.vm, rig = this.vrig;
+    const sp = Math.hypot(p.vel.x, p.vel.z);
+    if (p.onGround) vm.bob += dt * sp * 1.9;
+    vm.switchT = Math.max(0, vm.switchT - dt * 4);
+    rig.position.copy(vm.base);
+    rig.rotation.set(0, 0, 0);
+    const bobK = Math.min(1, sp / 5);
+    rig.position.x += Math.cos(vm.bob) * 0.012 * bobK;
+    rig.position.y += Math.abs(Math.sin(vm.bob)) * 0.018 * bobK - vm.switchT * 0.25 - p.crouchT * 0.02;
+    if (p.throwAnim > 0) { const s = Math.sin(p.throwAnim * Math.PI); rig.position.z -= s * 0.25; rig.position.y += s * 0.12; rig.rotation.x = s * 0.6; }
+    if (p.swingT > 0) {
+      const s = 1 - p.swingT / CFG.swingTime;
+      const a = s < 0.3 ? s / 0.3 : 1 - (s - 0.3) / 0.7;
+      if (s < 0.3) { const k = s / 0.3; rig.position.y += k * 0.16; rig.position.x -= k * 0.08; rig.rotation.x = k * 0.7; }   // wind up overhead
+      else { const k = Math.min(1, (s - 0.3) / 0.25), back = Math.max(0, (s - 0.55) / 0.45);
+        rig.position.y += 0.16 - k * 0.3 + back * 0.14; rig.position.x -= 0.08 + k * 0.1 - back * 0.18; rig.rotation.x = 0.7 - k * 2.0 + back * 1.3; }   // bonk down
+    }
+    if (p.action) {
+      const s = Math.sin(p.actionT / p.actionDur * Math.PI);
+      if (p.action === 'gather') { rig.position.y -= s * 0.3; rig.rotation.x = -s * 0.7; }
+      if (p.action === 'icicle') { rig.position.y += s * 0.2; rig.rotation.x = s * 0.8; }
+      if (p.action === 'build') { rig.position.z -= Math.sin(p.actionT * 14) * 0.1; rig.position.y -= s * 0.15; rig.rotation.x = -s * 0.4; }
+    }
+    // sprite hands (snowball, icicle)
+    const H = this.hands, A = window.innerWidth / window.innerHeight, PX = 2 / 540, W = 2 * 16 / 9;
+    const showBall = p.slot === 0 && (p.snow > 0 || p.throwAnim > 0 || p.action === 'gather');
+    const showIce = p.slot === 1 && (p.icicle > 0 || p.swingT > 0 || p.action === 'icicle');
+    H.snowball.visible = showBall; H.icicle.visible = showIce;
+    rig.visible = p.slot === 2;                                  // only the shovel is still 3D
+    this.scam.left = -A; this.scam.right = A; this.scam.updateProjectionMatrix();
+    let x = Math.cos(vm.bob) * 0.012 * bobK, y = -Math.abs(Math.sin(vm.bob)) * 0.02 * bobK - vm.switchT * 0.9, s = 1, rot = 0;
+    if (showBall) {
+      if (p.throwAnim > 0) {
+        const t = 1 - p.throwAnim;                                // 0 -> 1
+        if (t < 0.35) { const k = Math.sin(t / 0.35 * Math.PI / 2); x -= k * 0.55; y += k * 0.25; s = 1 - k * 0.25; }
+        else { const k = (t - 0.35) / 0.65; y -= (1 - k) * 1.0; }   // a fresh snowball comes back up
+        if (p.snow === 0 && t >= 0.35) H.snowball.visible = false;
+      }
+      if (p.action === 'gather') { const k = Math.sin(p.actionT / p.actionDur * Math.PI); y -= k * 1.0; }
+    }
+    if (showIce) {
+      if (p.swingT > 0) {                                         // club: wind up back, then bonk down toward the crosshair
+        const t = 1 - p.swingT / CFG.swingTime;
+        if (t < 0.3) { const k = t / 0.3; rot = -0.35 * k; y += 0.12 * k; x += 0.05 * k; }
+        else {
+          const k = Math.min(1, (t - 0.3) / 0.25), back = Math.max(0, (t - 0.55) / 0.45);
+          rot = -0.35 + k * 1.15 - back * 0.8; y += 0.12 - k * 0.62 + back * 0.5; x += 0.05 - k * 0.38 + back * 0.33;   // smaller tilt + lower, so the sleeve end stays off screen
+          if (p.icicle === 0 && t > 0.5) H.icicle.visible = false;  // it shattered on the bonk
+        }
+      }
+      if (p.action === 'icicle') y -= (1 - p.actionT / p.actionDur) * 0.8;   // comes up into view as you grab it
+    }
+    for (const hnd of [H.snowball, H.icicle]) {
+      if (!hnd.visible) continue;
+      const [px, py] = hnd.userData.pivot;
+      hnd.scale.setScalar(s); hnd.rotation.z = rot;
+      hnd.position.set(Math.round((A - W / 2 + px + x) / PX) * PX, Math.round((py + y - (1 - s)) / PX) * PX, 0);
+    }
+    vm.ball.visible = p.slot === 0 && p.snow > 0;
+    vm.ice.visible = p.slot === 1 && p.icicle > 0;
+    vm.shovel.visible = p.slot === 2;
+  }
+
+  setupHud() {
+    this.$('sb-hud').classList.remove('hidden');
+    this.$('sb-results').classList.add('hidden');
+    this.$('sb-pause').classList.toggle('hidden', !this.paused);
+    this.$('sb-feed').innerHTML = '';
+    const bar = this.$('sb-coldbar'); bar.innerHTML = '';
+    const n = this.opts.maxCold;
+    for (let i = 0; i < n; i++) { const s = document.createElement('div'); s.className = 'seg'; bar.appendChild(s); }
+    bar.style.setProperty('--segs', n);
+    this.$('sb-scores').classList.add('hidden');
+    this.toast('Get ready!', `${MAPS[this.opts.map].name} · ${this.opts.mode === 'teams' ? 'Teams' : 'Free-for-all'} · click to aim with the mouse`, 2.6);
+  }
+
+  setText(id, text) { if (this._hudCache[id] !== text) { this._hudCache[id] = text; this.$(id).innerHTML = text; } }
+
+  updateHud(dt) {
+    const p = this.player, mc = this.opts.maxCold;
+    // cold bar
+    const segs = this.$('sb-coldbar').children;
+    const key = p.cold + '/' + mc;
+    if (this._hudCache.cold !== key) {
+      this._hudCache.cold = key;
+      for (let i = 0; i < segs.length; i++) segs[i].classList.toggle('on', i < p.cold);
+      this.$('sb-coldlabel').textContent = `Cold ${p.cold}/${mc}`;
+    }
+    this.$('sb-frost').style.opacity = p.out ? 0.95 : (p.cold / mc) * 0.8;
+    this.setText('sb-lives', p.eliminated ? 'Out' : `Lives ${'❄'.repeat(Math.min(p.lives, 9))}`);
+    // inventory
+    const slots = this.$('sb-inv').children;
+    const inv = [`${p.snow}/3`, p.icicle ? '1/1' : '0/1', ''];
+    for (let i = 0; i < 3; i++) {
+      slots[i].classList.toggle('sel', p.slot === i);
+      const c = slots[i].querySelector('.count'); if (c.textContent !== inv[i]) c.textContent = inv[i];
+      slots[i].classList.toggle('empty', (i === 0 && p.snow === 0) || (i === 1 && !p.icicle));
+    }
+    // prompt
+    let prompt = '';
+    this.hintT -= dt;
+    if (this.hintT > 0) prompt = this.hintText;
+    else if (!p.out && this.state === 'play') {
+      if (p.action === 'gather') prompt = 'Packing a snowball...';
+      else if (p.action === 'build') prompt = 'Shovelling a wall...';
+      else {
+        const a = this.aimTarget(p);
+        if (a.icicle) prompt = p.icicle ? 'You already have an icicle' : '<b>Right-click</b> grab icicle';
+        else if (p.slot === 2) prompt = a.wall ? '<b>Left-click</b> knock down wall' : a.build ? '<b>Right-click</b> build snow wall' : '';
+        else if (a.snow && p.snow < 3) prompt = '<b>Right-click</b> make a snowball';
+      }
+    }
+    this.setText('sb-prompt', prompt);
+    // counts at the top
+    let top;
+    if (this.opts.mode === 'teams') {
+      const a = this.fighters.filter(f => f.team === 'A' && !f.eliminated).length, b = this.fighters.filter(f => f.team === 'B' && !f.eliminated).length;
+      top = `<span style="color:${TEAMS.A.css}">Red ${a}</span> &nbsp;vs&nbsp; <span style="color:${TEAMS.B.css}">Green ${b}</span>`;
+    } else top = `${this.fighters.filter(f => !f.eliminated).length} still in the fight`;
+    this.setText('sb-top', top);
+    // respawn / spectate text
+    let sub = '';
+    if (p.out && !p.eliminated && this.state === 'play') sub = `Thawing out... ${Math.max(0, Math.ceil(p.respawnT))}`;
+    if (this.spectating) sub = `Watching <b style="color:${this.spectating.color}">${this.spectating.name}</b> · click: next · Enter: results`;
+    this.setText('sb-sub', sub);
+    // toast + feed timers
+    if (this.toastT > 0 && (this.toastT -= dt) <= 0) this.$('sb-toast').classList.remove('show');
+    for (const it of this.feedItems) if ((it.t -= dt) <= 0 && !it.gone) { it.gone = true; it.el.classList.add('fade'); setTimeout(() => it.el.remove(), 600); }
+    this.feedItems = this.feedItems.filter(i => !i.gone);
+    // scoreboard
+    this.$('sb-scores').classList.toggle('hidden', !this.showScores);
+    if (this.showScores) this.$('sb-scores').innerHTML = this.scoreTable();
+    this.$('sb-crosshair').style.display = p.out ? 'none' : '';
+  }
+
+  scoreTable() {
+    const rows = [...this.fighters].sort((a, b) => (a.team > b.team ? 1 : a.team < b.team ? -1 : 0) || b.stats.outs - a.stats.outs || b.stats.hits - a.stats.hits);
+    return `<table><tr><th>Name</th><th>Cold</th><th>Lives</th><th>Hits</th><th>Freezes</th></tr>${rows.map(f =>
+      `<tr class="${f.isPlayer ? 'me' : ''} ${f.eliminated ? 'gone' : ''}"><td style="color:${f.color}">${f.name}</td><td>${f.cold}/${this.opts.maxCold}</td><td>${f.eliminated ? 'out' : f.lives}</td><td>${f.stats.hits}</td><td>${f.stats.outs}</td></tr>`).join('')}</table>`;
+  }
+
+  hint(t) { this.hintText = t; this.hintT = 1.8; }
+  toast(big, small = '', t = 1.5) {
+    const el = this.$('sb-toast');
+    el.innerHTML = `<div class="big">${big}</div>${small ? `<div class="small">${small}</div>` : ''}`;
+    el.classList.add('show'); this.toastT = t;
+  }
+  feed(by, t) {
+    const el = document.createElement('div'); el.className = 'item';
+    el.innerHTML = `<b style="color:${by.color}">${by.name}</b> froze <b style="color:${t.color}">${t.name}</b>`;
+    this.$('sb-feed').prepend(el);
+    this.feedItems.push({ el, t: 5 });
+  }
+  screenSplat(kind) {
+    const el = document.createElement('div');
+    el.className = 'splat' + (kind === 'icicle' ? ' ice' : '');
+    el.style.left = (15 + Math.random() * 60) + '%'; el.style.top = (15 + Math.random() * 55) + '%';
+    el.style.transform = `rotate(${Math.random() * 360}deg) scale(${0.8 + Math.random() * 0.6})`;
+    this.$('sb-splats').appendChild(el);
+    setTimeout(() => el.remove(), 1600);
+  }
+
+  showResults() {
+    this.resultsShown = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+    const p = this.player, el = this.$('sb-results');
+    let title, won;
+    if (this.opts.mode === 'teams') { won = this.winner === 'A'; title = won ? 'Red Team wins! 🎄' : 'Green Team wins'; }
+    else { won = this.winner === p; title = won ? 'You win! 🎄' : `You placed ${ordinal(p.place || 2)}`; }
+    Sfx.play(won ? 'win' : 'lose');
+    const sub = won ? 'Warmest snowball thrower in town. Time for hot cocoa!' : 'Shake off the snow and try again.';
+    el.querySelector('.title').textContent = title;
+    el.querySelector('.subtitle').textContent = sub;
+    el.querySelector('.table').innerHTML = this.scoreTable();
+    el.classList.remove('hidden');
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    document.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('wheel', this.onWheel);
+    document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('contextmenu', this.onContext);
+    window.removeEventListener('resize', this.onResize);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    this.renderer.dispose();
+    this.canvas.remove();
+    this.$('sb-hud').classList.add('hidden');
+    this.$('sb-results').classList.add('hidden');
+    this.$('sb-pause').classList.add('hidden');
+  }
+}
+
+function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
