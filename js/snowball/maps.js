@@ -4,6 +4,8 @@ import { makePineTree, makeLampPost, makeSnowman, makeFairyLights, shadowAll } f
 
 const EPS = 1e-6;
 
+export const DUG_H = 1.4;   // snow fort wall height: crouch (eye 1.12) hides you, standing (eye 1.62) you throw over
+
 export class World {
   constructor(scene, mats) {
     this.scene = scene; this.m = mats;
@@ -104,7 +106,53 @@ export class World {
     }
   }
 
-  // ----- snow walls (shovel) -----
+  // ----- snow forts (shovel): a C of three snow walls -----
+  // dir 0..3 = the closed side faces +x, +z, -x, -z. Returns the three wall footprints {x0, x1, z0, z1}.
+  dugoutSegs(x, z, dir) {
+    const dx = [1, 0, -1, 0][dir], dz = [0, 1, 0, -1][dir], px = -dz, pz = dx;
+    const seg = (d0, d1, p0, p1) => {
+      const xs = [d0, d1].flatMap(d => [p0, p1].map(p => x + dx * d + px * p));
+      const zs = [d0, d1].flatMap(d => [p0, p1].map(p => z + dz * d + pz * p));
+      return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+    };
+    return [seg(0.5, 1.1, -1.4, 1.4), seg(-0.9, 0.5, 0.8, 1.4), seg(-0.9, 0.5, -1.4, -0.8)];
+  }
+  // flat, open snow: inside the map, nothing on the ground there (not even low things), no trees/posts, not on ice
+  segFits(s) {
+    if (Math.max(Math.abs(s.x0), Math.abs(s.x1), Math.abs(s.z0), Math.abs(s.z1)) > this.half) return false;
+    if (this.onIce((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)) return false;
+    for (const b of this.boxes) {
+      if (b.max.y < 0.05 || b.min.y > DUG_H) continue;
+      if (s.x1 > b.min.x && s.x0 < b.max.x && s.z1 > b.min.z && s.z0 < b.max.z) return false;
+    }
+    for (const c of this.cyls) {
+      if (c.y0 > DUG_H) continue;
+      const cx = Math.max(s.x0, Math.min(c.x, s.x1)), cz = Math.max(s.z0, Math.min(c.z, s.z1));
+      if ((cx - c.x) ** 2 + (cz - c.z) ** 2 < c.r * c.r) return false;
+    }
+    return true;
+  }
+  // The walls start flat and rise with setDugout(group, k) while the owner digs.
+  addDugout(segs, owner) {
+    const group = [];
+    for (const s of segs) {
+      const sx = s.x1 - s.x0, sz = s.z1 - s.z0;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, DUG_H, sz), this.m.snowBrick);
+      this._uvScale(mesh.geometry, sx, DUG_H, sz);
+      mesh.position.set((s.x0 + s.x1) / 2, 0, (s.z0 + s.z1) / 2); mesh.castShadow = mesh.receiveShadow = true;
+      this.scene.add(mesh);
+      const b = { min: new THREE.Vector3(s.x0, 0, s.z0), max: new THREE.Vector3(s.x1, 0.05, s.z1), snow: true, move: true, mesh, wall: true, owner, group, building: true };
+      group.push(b); this.boxes.push(b); this.walls.push(b);
+    }
+    this.setDugout(group, 0.03);
+    while (this.walls.length > 45) this.removeWall(this.walls[0]);
+    return group;
+  }
+  setDugout(group, k) {
+    for (const b of group) { b.mesh.scale.y = Math.max(0.03, k); b.mesh.position.y = DUG_H / 2 * b.mesh.scale.y; b.max.y = Math.max(0.05, DUG_H * k); }
+  }
+
+  // ----- single snow walls (old shovel; kept for reference) -----
   addSnowWall(x, z, alongX, owner) {
     const L = 2.2, T = 0.6, H = 1.4;
     const sx = alongX ? L : T, sz = alongX ? T : L;
@@ -118,10 +166,13 @@ export class World {
     if (this.walls.length > 36) this.removeWall(this.walls[0]);
     return b;
   }
-  removeWall(b) {
-    this.boxes.splice(this.boxes.indexOf(b), 1);
-    this.walls.splice(this.walls.indexOf(b), 1);
-    this.scene.remove(b.mesh); b.mesh.geometry.dispose();
+  removeWall(b) {                       // a snow fort comes down all at once
+    for (const w of b.group ? [...b.group] : [b]) {
+      if (!this.walls.includes(w)) continue;
+      this.boxes.splice(this.boxes.indexOf(w), 1);
+      this.walls.splice(this.walls.indexOf(w), 1);
+      this.scene.remove(w.mesh); w.mesh.geometry.dispose();
+    }
   }
   wallFits(x, z, alongX) {
     const L = 2.2, T = 0.6, hx = (alongX ? L : T) / 2, hz = (alongX ? T : L) / 2;
@@ -216,7 +267,8 @@ export class World {
       if (!ic.available && (ic.respawn -= dt) <= 0) { ic.available = true; ic.mesh.visible = true; ic.mesh.scale.setScalar(0.01); }
       if (ic.available && ic.mesh.scale.x < 0.9) ic.mesh.scale.setScalar(Math.min(0.9, ic.mesh.scale.x + dt * 0.6));
     }
-    for (const w of this.walls) if (w.mesh.scale.y < 1) w.mesh.scale.y = Math.min(1, w.mesh.scale.y + dt * 3), w.mesh.position.y = 0.7 * w.mesh.scale.y;
+    for (const w of this.walls.filter(w => w.building && w.owner.action !== 'build')) this.removeWall(w);   // digging was cut short
+    for (const w of this.walls) if (!w.group && w.mesh.scale.y < 1) w.mesh.scale.y = Math.min(1, w.mesh.scale.y + dt * 3), w.mesh.position.y = 0.7 * w.mesh.scale.y;
   }
 }
 

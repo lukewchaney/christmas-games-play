@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { makeMaterials, setupSky, Snowfall, makePerson, SKIN_TONES, twinkleLights } from '../shared/winter.js';
 import { Sfx, Music } from '../shared/audio.js';
-import { World, MAPS } from './maps.js';
+import { World, MAPS, DUG_H } from './maps.js';
 import { PixelPass } from '../shared/pixel.js';
 import { initNpc, updateNpc, npcOnHit } from './npc.js';
 
@@ -11,8 +11,8 @@ export const CFG = {
   standH: 1.8, crouchH: 1.35, eyeStand: 1.62, eyeCrouch: 1.12, radius: 0.36, hitR: 0.4,
   throwSpeed: 21, ballR: 0.11, ballGravity: 9.8,
   reach: 3.6, buildReach: 5, maxSnow: 3,
-  gatherTime: 0.55, icicleTime: 0.35, buildTime: 0.7, throwCd: 0.45, swingTime: 0.4, icicleRange: 2.4,
-  respawnTime: 4, icicleRespawn: 25, icicleCold: 5, snowballCold: 1,
+  gatherTime: 0.55, icicleTime: 0.35, buildTime: 2.0, throwCd: 0.45, swingTime: 0.4, icicleRange: 2.4,
+  respawnTime: 4, icicleRespawn: 25, icicleCold: 4, snowballCold: 1,
 };
 
 export const TEAMS = {
@@ -164,6 +164,17 @@ export class SnowballGame {
     map.build(this.world);
     this.snowfall = new Snowfall(scene, this.mats);
     this.particles = new Particles(scene, this.mats.dot);
+    // Snow fort outline (shovel): three see-through boxes with edges, green = can dig here, red = can't.
+    this.dugRot = 0;
+    this.ghost = new THREE.Group(); this.ghost.visible = false; scene.add(this.ghost);
+    this.ghostFill = new THREE.MeshBasicMaterial({ color: 0x44ff66, transparent: true, opacity: 0.22, depthWrite: false, fog: false });
+    this.ghostLine = new THREE.LineBasicMaterial({ color: 0x44ff66, fog: false });
+    const unit = new THREE.BoxGeometry(1, 1, 1), edges = new THREE.EdgesGeometry(unit);
+    for (let i = 0; i < 3; i++) {
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(unit, this.ghostFill), new THREE.LineSegments(edges, this.ghostLine));
+      this.ghost.add(g);
+    }
     this.ballGeo = new THREE.SphereGeometry(CFG.ballR, 10, 8);
   }
 
@@ -282,7 +293,12 @@ export class SnowballGame {
       if (e.button === 0) this.primary(this.player);
       if (e.button === 2) this.secondary(this.player);
     };
-    this.onWheel = e => { if (document.pointerLockElement === c) this.selectSlot(this.player, (this.player.slot + (e.deltaY > 0 ? 1 : 2)) % 3); };
+    this.onWheel = e => {
+      if (document.pointerLockElement !== c) return;
+      const p = this.player;
+      if (p.slot === 2 && !p.busy) { this.dugRot = (this.dugRot + (e.deltaY > 0 ? 1 : 3)) % 4; Sfx.play('click', 0.4); return; }   // shovel: scroll turns the fort
+      this.selectSlot(p, (p.slot + (e.deltaY > 0 ? 1 : 2)) % 3);
+    };
     this.onLockChange = () => {
       const locked = document.pointerLockElement === c;
       if (!locked && this.state !== 'over') this.setPaused(true);
@@ -346,9 +362,11 @@ export class SnowballGame {
       if (f.icicle > 0 && f.swingT <= 0) { this.swingIcicle(f); return true; }
       if (f.icicle === 0 && f.isPlayer) this.hint('No icicle. Right-click one hanging from a roof or tree, then bonk someone with it.');
     } else {
-      const a = this.aimTarget(f);
-      if (a.wall) { this.world.removeWall(a.wall); this.particles.burst(this.tmpO.copy(a.wall.mesh.position), 30, 4, 3); this.sound('scoop', f); return true; }
-      if (f.isPlayer) this.hint('Right-click the snow to build a wall. Left-click a wall to knock it down.');
+      const plan = this.dugoutPlan(f);
+      if (plan && plan.wall) { this.world.removeWall(plan.wall); this.particles.burst(this.tmpO.copy(plan.wall.mesh.position), 30, 4, 3); this.sound('scoop', f); return true; }
+      if (!plan) { if (f.isPlayer) this.hint('Look at flat, snowy ground nearby to dig a snow fort.'); return false; }
+      if (!plan.ok) { if (f.isPlayer) this.hint('No room for a snow fort there.'); return false; }
+      this.startAction(f, 'build', CFG.buildTime, { group: this.world.addDugout(plan.segs, f) }); return true;
     }
     return false;
   }
@@ -360,22 +378,47 @@ export class SnowballGame {
       if (f.icicle > 0) { if (f.isPlayer) this.hint('You can only carry one icicle.'); return false; }
       this.startAction(f, 'icicle', CFG.icicleTime, a.icicle); return true;
     }
-    if (f.slot === 2) {
-      if (!a.build) { if (f.isPlayer) this.hint(a.ice ? "You can't build on ice." : 'Aim at the snowy ground to build a wall.'); return false; }
-      const fwd = f.forward(this.tmpV);
-      let x = a.build.x, z = a.build.z;
-      const dx = x - f.pos.x, dz = z - f.pos.z, dist = Math.hypot(dx, dz);
-      if (dist < 1.5) { x = f.pos.x + fwd.x * 1.5; z = f.pos.z + fwd.z * 1.5; }
-      const alongX = Math.abs(fwd.z) >= Math.abs(fwd.x);
-      if (!this.wallSpotFree(x, z, alongX)) { if (f.isPlayer) this.hint('No room for a wall there.'); return false; }
-      this.startAction(f, 'build', CFG.buildTime, { x, z, alongX }); return true;
-    }
     if (a.snow) {
       if (f.snow >= CFG.maxSnow) { if (f.isPlayer) this.hint('Your hands are full: 3 snowballs.'); return false; }
       this.startAction(f, 'gather', CFG.gatherTime); return true;
     }
     if (f.isPlayer) this.hint(a.ice ? "That's ice. Find some snow!" : 'Look down at the snow to make a snowball.');
     return false;
+  }
+
+  // Where a snow fort would go: centred on the ground you look at (at least 2 m away), turned to face the way you look
+  // (closed side away from you) plus your scroll-wheel turns. null = not looking at ground; {wall} = looking at a fort.
+  dugoutPlan(f) {
+    const a = this.aimTarget(f);
+    if (a.wall) return { wall: a.wall };
+    if (!a.build && !a.ice) return null;
+    const fwd = f.forward(this.tmpV), pt = a.build || this.world.raycast(this.tmpO.set(f.pos.x, f.eye, f.pos.z), f.aimDir(V()), CFG.buildReach).point;
+    let x = pt.x, z = pt.z;
+    const dist = Math.hypot(x - f.pos.x, z - f.pos.z);
+    if (dist < 2) { x = f.pos.x + fwd.x * 2; z = f.pos.z + fwd.z * 2; }
+    let dir = Math.abs(fwd.x) > Math.abs(fwd.z) ? (fwd.x > 0 ? 0 : 2) : (fwd.z > 0 ? 1 : 3);
+    if (f.isPlayer) dir = (dir + this.dugRot) % 4;
+    const segs = this.world.dugoutSegs(x, z, dir);
+    const R = CFG.radius;
+    const ok = !a.ice && segs.every(s => this.world.segFits(s) &&
+      !this.fighters.some(g => !g.out && g.pos.x + R > s.x0 && g.pos.x - R < s.x1 && g.pos.z + R > s.z0 && g.pos.z - R < s.z1));
+    return { x, z, dir, segs, ok };
+  }
+
+  updateGhost() {
+    const p = this.player;
+    const show = p.slot === 2 && !p.out && !p.busy && this.state === 'play' && !this.spectating;
+    const plan = show ? this.dugoutPlan(p) : null;
+    this.ghost.visible = !!(plan && plan.segs);
+    this.ghostOk = this.ghost.visible && plan.ok;
+    if (!this.ghost.visible) return;
+    const col = plan.ok ? 0x44ff66 : 0xff4444;
+    this.ghostFill.color.setHex(col); this.ghostLine.color.setHex(col);
+    plan.segs.forEach((s, i) => {
+      const g = this.ghost.children[i];
+      g.position.set((s.x0 + s.x1) / 2, DUG_H / 2 + 0.01, (s.z0 + s.z1) / 2);
+      g.scale.set(s.x1 - s.x0, DUG_H, s.z1 - s.z0);
+    });
   }
 
   wallSpotFree(x, z, alongX) {
@@ -394,10 +437,10 @@ export class SnowballGame {
         f.icicle = 1; this.selectSlot(f, 1); this.sound('icicle', f);
       }
     } else if (a === 'build') {
-      if (this.wallSpotFree(data.x, data.z, data.alongX)) {
-        this.world.addSnowWall(data.x, data.z, data.alongX, f);
-        this.particles.burst(this.tmpO.set(data.x, 0.6, data.z), 20, 3, 2);
-      }
+      this.world.setDugout(data.group, 1);
+      for (const b of data.group) b.building = false;
+      const m = data.group[0].mesh.position;
+      this.particles.burst(this.tmpO.set(m.x, 1.2, m.z), 24, 3, 2);
     }
   }
 
@@ -523,6 +566,7 @@ export class SnowballGame {
     }
     this.updateProjectiles(dt);
     this.world.update(dt, this.time);
+    this.updateGhost();
     this.particles.update(dt);
     this.snowfall.update(dt, this.camera.position);
     if (Math.floor(this.time * 4) !== Math.floor((this.time - dt) * 4)) for (const l of this.world.lights) twinkleLights(l, this.time);
@@ -532,7 +576,19 @@ export class SnowballGame {
     f.throwCd -= dt; f.hitFlash = Math.max(0, f.hitFlash - dt * 3); f.throwAnim = Math.max(0, f.throwAnim - dt * 3.5);
     if (f.swingT > 0) f.swingT -= dt;
     if (f.swingHit > 0 && (f.swingHit -= dt) <= 0) { f.swingHit = -1; if (!f.out) this.resolveSwing(f); }
-    if (f.action) { f.actionT += dt; if (f.actionT >= f.actionDur) this.finishAction(f); }
+    if (f.action) {
+      f.actionT += dt;
+      if (f.action === 'build') {
+        const k = Math.min(1, f.actionT / f.actionDur);
+        this.world.setDugout(f.actionData.group, k);
+        if (Math.floor(k * 6) !== Math.floor((f.actionT - dt) / f.actionDur * 6)) {   // a shovelful of snow lands
+          this.sound('scoop', f);
+          const m = f.actionData.group[Math.floor(Math.random() * 3)].mesh.position;
+          this.particles.burst(this.tmpO.set(m.x, DUG_H * k, m.z), 8, 2, 1.5);
+        }
+      }
+      if (f.actionT >= f.actionDur) this.finishAction(f);
+    }
 
     if (f.out) {
       f.fallT += dt;
@@ -694,7 +750,11 @@ export class SnowballGame {
       const s = Math.sin(p.actionT / p.actionDur * Math.PI);
       if (p.action === 'gather') { rig.position.y -= s * 0.3; rig.rotation.x = -s * 0.7; }
       if (p.action === 'icicle') { rig.position.y += s * 0.2; rig.rotation.x = s * 0.8; }
-      if (p.action === 'build') { rig.position.z -= Math.sin(p.actionT * 14) * 0.1; rig.position.y -= s * 0.15; rig.rotation.x = -s * 0.4; }
+      if (p.action === 'build') {             // three shovelfuls: jab down into the snow, lift, toss forward
+        const c = (p.actionT / p.actionDur * 3) % 1;
+        const dn = c < 0.35 ? c / 0.35 : c < 0.6 ? 1 : 1 - (c - 0.6) / 0.4, toss = c > 0.6 ? Math.sin((c - 0.6) / 0.4 * Math.PI) : 0;
+        rig.position.y -= dn * 0.22 - toss * 0.1; rig.position.z -= dn * 0.12 + toss * 0.1; rig.rotation.x = -dn * 0.6 + toss * 0.7;
+      }
     }
     // sprite hands (snowball, icicle)
     const H = this.hands, A = window.innerWidth / window.innerHeight, PX = 2 / 540, W = 2 * 16 / 9;
@@ -777,11 +837,11 @@ export class SnowballGame {
     if (this.hintT > 0) prompt = this.hintText;
     else if (!p.out && this.state === 'play') {
       if (p.action === 'gather') prompt = 'Packing a snowball...';
-      else if (p.action === 'build') prompt = 'Shovelling a wall...';
+      else if (p.action === 'build') prompt = 'Digging a snow fort...';
       else {
         const a = this.aimTarget(p);
         if (a.icicle) prompt = p.icicle ? 'You already have an icicle' : '<b>Right-click</b> grab icicle';
-        else if (p.slot === 2) prompt = a.wall ? '<b>Left-click</b> knock down wall' : a.build ? '<b>Right-click</b> build snow wall' : '';
+        else if (p.slot === 2) prompt = a.wall ? '<b>Left-click</b> knock down snow fort' : this.ghost.visible ? (this.ghostOk ? '<b>Left-click</b> dig a snow fort · <b>Scroll</b> turn it' : "Can't dig here: find flat, open snow") : 'Look at the snowy ground to dig a snow fort';
         else if (a.snow && p.snow < 3) prompt = '<b>Right-click</b> make a snowball';
       }
     }

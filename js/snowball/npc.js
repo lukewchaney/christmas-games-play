@@ -165,7 +165,7 @@ export function updateNpc(game, f, dt) {
       if (t) ai.wantYaw = yawTo(t.pos.x - f.pos.x, t.pos.z - f.pos.z);
       ai.wantPitch = -0.55;
       if (Math.abs(f.pitch + 0.55) < 0.08 && (ai.wantYaw === null || Math.abs(wrap(f.yaw - ai.wantYaw)) < 0.1)) {
-        if (game.secondary(f)) { ai.wallT = 14; ai.mode = 'hide'; }
+        if (game.primary(f)) { ai.wallT = 14; ai.mode = 'hide'; }
         else if (++ai.fails > 3) { ai.mode = 'gather'; ai.wallT = 4; }
       }
       break;
