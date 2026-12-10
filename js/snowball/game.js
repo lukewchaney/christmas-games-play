@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { makeMaterials, setupSky, Snowfall, makePerson, SKIN_TONES, twinkleLights } from '../shared/winter.js';
 import { Sfx, Music } from '../shared/audio.js';
 import { World, MAPS, DUG_H } from './maps.js';
+import { makeShovel } from '../shared/shovel.js';
 import { PixelPass } from '../shared/pixel.js';
 import { initNpc, updateNpc, npcOnHit } from './npc.js';
 
@@ -63,9 +64,7 @@ function makeHeldItems(m) {
   const group = new THREE.Group();
   const ball = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), m.snow); ball.position.y = -0.05; group.add(ball);
   const ice = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.6, 6), m.icicle); ice.position.set(0, -0.3, 0); ice.rotation.x = Math.PI; group.add(ice);   // held like a club, along the arm
-  const shovel = new THREE.Group();
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 6), m.wood); handle.position.y = -0.2; shovel.add(handle);
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.36, 0.04), m.red); blade.position.y = -0.8; shovel.add(blade);
+  const shovel = makeShovel(); shovel.rotation.x = Math.PI; shovel.scale.setScalar(0.9);   // the approved 3D shovel, blade down along the arm
   group.add(shovel);
   return { group, ball, ice, shovel };
 }
@@ -193,10 +192,19 @@ export class SnowballGame {
     mitten.scale.set(1, 0.9, 1.2); mitten.position.set(0.02, 0, -0.04); rig.add(mitten);
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10), m.snow); ball.position.set(0.0, 0.07, -0.09); rig.add(ball);
     const ice = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.45, 8), m.icicle); ice.geometry.translate(0, 0.2, 0); ice.position.set(0.01, 0.02, -0.06); ice.rotation.x = -0.45;   // upright, like a club rig.add(ice);
-    const shovel = new THREE.Group(); shovel.position.set(0.02, 0, -0.04); shovel.rotation.x = -Math.PI / 2 - 0.55; rig.add(shovel);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 8), m.wood); handle.position.y = 0.3; shovel.add(handle);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 0.03), m.red); blade.position.y = 0.85; blade.rotation.x = 0.4; shovel.add(blade);
-    this.vm = { ball, ice, shovel, base: new THREE.Vector3(0.27, -0.27, -0.52), bob: 0, switchT: 0 };
+    // The approved 3D shovel (only shown while digging): gripped in the mitten, shaft running forward, down and a little
+    // left so the blade sits in the lower middle of the view, scoop face turned up toward you.
+    // Drawn at 0.6 scale (like held items in shooters) so it fits the view: grip at G, blade centre aimed at B (lower
+    // middle of the screen), scoop face turned toward the camera (and a bit up) so you see into it.
+    const shovel = makeShovel(); shovel.scale.setScalar(0.6); shovel.position.set(0.02, 0, -0.04); rig.add(shovel);
+    const G = new THREE.Vector3(0.29, -0.27, -0.56), B = new THREE.Vector3(-0.06, -0.38, -0.98);
+    const dir = B.clone().sub(G).normalize();
+    const face = B.clone().negate().normalize().addScaledVector(new THREE.Vector3(0, 1, 0), 0.6);
+    face.addScaledVector(dir, -face.dot(dir)).normalize();
+    shovel.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(dir, face), dir, face));
+    const load = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), m.snow);     // a scoop of snow on the blade
+    load.scale.set(0.085, 0.11, 0.045); load.position.set(0, 0.9, 0.045); load.visible = false; shovel.add(load);
+    this.vm = { ball, ice, shovel, load, shovelDir: dir, base: new THREE.Vector3(0.27, -0.27, -0.52), bob: 0, switchT: 0 };
     rig.position.copy(this.vm.base);
 
     // Pixel-art hand sprites (960x540 layers made like Dragon King's hands). Each is a screen-space plane inside a group
@@ -750,10 +758,17 @@ export class SnowballGame {
       const s = Math.sin(p.actionT / p.actionDur * Math.PI);
       if (p.action === 'gather') { rig.position.y -= s * 0.3; rig.rotation.x = -s * 0.7; }
       if (p.action === 'icicle') { rig.position.y += s * 0.2; rig.rotation.x = s * 0.8; }
-      if (p.action === 'build') {             // three shovelfuls: jab down into the snow, lift, toss forward
-        const c = (p.actionT / p.actionDur * 3) % 1;
-        const dn = c < 0.35 ? c / 0.35 : c < 0.6 ? 1 : 1 - (c - 0.6) / 0.4, toss = c > 0.6 ? Math.sin((c - 0.6) / 0.4 * Math.PI) : 0;
-        rig.position.y -= dn * 0.22 - toss * 0.1; rig.position.z -= dn * 0.12 + toss * 0.1; rig.rotation.x = -dn * 0.6 + toss * 0.7;
+      if (p.action === 'build') {             // three shovelfuls: jab the blade into the snow, lift the scoop, toss it onto the fort
+        const c = (p.actionT / p.actionDur * 3) % 1, ease = t => t * t * (3 - 2 * t);
+        let jab = 0, lift = 0, toss = 0;
+        if (c < 0.28) jab = ease(c / 0.28);                                   // drive forward + down
+        else if (c < 0.4) jab = 1;                                            // in the snow
+        else if (c < 0.72) { jab = 1 - ease((c - 0.4) / 0.32); lift = ease((c - 0.4) / 0.32); }   // pull out, raise the load
+        else { lift = 1 - ease((c - 0.72) / 0.28); toss = Math.sin((c - 0.72) / 0.28 * Math.PI); }   // flick forward
+        rig.position.addScaledVector(vm.shovelDir, jab * 0.13 + toss * 0.04);   // jab = push along the shaft
+        rig.position.y += lift * 0.05 + toss * 0.04;
+        rig.rotation.x = -jab * 0.1 + lift * 0.22 + toss * 0.3;                // + = blade end comes up
+        vm.load.visible = c > 0.36 && c < 0.8;
       }
     }
     // sprite hands (snowball, icicle)
@@ -795,6 +810,7 @@ export class SnowballGame {
     vm.ball.visible = p.slot === 0 && p.snow > 0;
     vm.ice.visible = p.slot === 1 && p.icicle > 0;
     vm.shovel.visible = p.slot === 2;
+    if (p.action !== 'build') vm.load.visible = false;
   }
 
   setupHud() {
