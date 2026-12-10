@@ -446,13 +446,13 @@ export class SnowballGame {
     if (by.isPlayer) { this.$('sb-hitmarker').classList.remove('show'); void this.$('sb-hitmarker').offsetWidth; this.$('sb-hitmarker').classList.add('show'); Sfx.play('hitmarker'); }
     if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); }
     if (t.ai) npcOnHit(this, t, by);
-    if (t.cold >= this.opts.maxCold) this.knockOut(t, by);
+    if (t.cold >= this.opts.maxCold) this.knockOut(t, by, kind);
   }
 
-  knockOut(t, by) {
+  knockOut(t, by, kind = 'snowball') {
     t.out = true; t.lives--; t.stats.frozen++; by.stats.outs++;
     t.action = null; t.snow = 0; t.icicle = 0; t.fallT = 0; t.crouch = false;
-    this.feed(by, t);
+    this.feed(by, t, kind);
     if (t.isPlayer) Sfx.play('frozen'); else if (by.isPlayer) Sfx.play('ko');
     if (t.lives > 0) t.respawnT = CFG.respawnTime;
     else { t.eliminated = true; t.place = this.fighters.filter(f => !f.eliminated).length + 1; }
@@ -820,9 +820,11 @@ export class SnowballGame {
     el.innerHTML = `<div class="big">${big}</div>${small ? `<div class="small">${small}</div>` : ''}`;
     el.classList.add('show'); this.toastT = t;
   }
-  feed(by, t) {
+  // Kill feed like CS: attacker [weapon icon] target
+  feed(by, t, kind) {
     const el = document.createElement('div'); el.className = 'item';
-    el.innerHTML = `<b style="color:${by.color}">${by.name}</b> froze <b style="color:${t.color}">${t.name}</b>`;
+    const icon = kind === 'icicle' ? '<img class="ice" src="assets/icons/icicle.png" alt="icicle">' : '<img src="assets/icons/snowball.png" alt="snowball">';
+    el.innerHTML = `<b style="color:${by.color}">${by.name}</b>${icon}<b style="color:${t.color}">${t.name}</b>`;
     this.$('sb-feed').prepend(el);
     this.feedItems.push({ el, t: 5 });
   }

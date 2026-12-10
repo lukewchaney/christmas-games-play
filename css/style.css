@@ -119,6 +119,10 @@ input[type=range] { accent-color: var(--red); width: 160px; }
 #sb-inv .count { position: absolute; top: 3px; right: 7px; font-size: 13px; font-weight: 700; }
 #sb-inv .name { position: absolute; bottom: 3px; left: 0; right: 0; text-align: center; font-size: 11px; opacity: .85; }
 #sb-inv .icon { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); }
+#sb-inv img.icon { width: 34px; image-rendering: pixelated; }
+#sb-inv img.icon.ice { width: 54px; transform: translate(-50%, -50%) rotate(-30deg); }
+#sb-feed .item img { height: 18px; image-rendering: pixelated; vertical-align: middle; margin: 0 8px; }
+#sb-feed .item img.ice { height: 16px; }
 .ic-ball { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff, #cfe2f5); box-shadow: 0 0 6px rgba(255, 255, 255, .6); }
 .ic-icicle { width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 36px solid #bfe6ff; filter: drop-shadow(0 0 5px #7cc8ff); }
 .ic-shovel { width: 6px; height: 34px; background: #8a5a35; border-radius: 3px; }
