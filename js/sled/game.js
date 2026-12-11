@@ -11,12 +11,14 @@ import { isTouch } from '../shared/touch.js';
 import { TRACKS, buildTrack, groundAt, HALFW, inRavine, onRamp } from './track.js';
 
 export const SLED = { min: 4, max: 25, gravity: 5.4, friction: 0.45, drag: 0.0034, tuck: 1.8, brake: 8, turn: 1.7, bank: 0.6, rampRise: 1.3, jumpG: 14 };
+const DRAFT = { build: 2.0, boost: 3.0, push: 7, over: 5 };   // seconds behind someone to charge up, boost seconds, extra push, km/h-ish over top speed
 const HIT_R = { tree: 0.55, rock: 0.85, snowman: 0.55, cottage: 2.1 };
 const COLORS = ['#c0392b', '#2f6fd0', '#2e8b57', '#8e44ad', '#e67e22', '#16a085', '#d4ac0d', '#c2185b'];
 const NAMES = ['Holly', 'Jasper', 'Noelle', 'Rudy', 'Ivy', 'Frost', 'Clara', 'Nick'];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`; };
 export const fmtTime = fmt;
+if (localStorage.getItem('sled_tracks_v') !== '2') { localStorage.removeItem('sled_best'); for (const id of ['bunny', 'pines', 'village', 'ridge']) localStorage.removeItem('sled_ghost_' + id); localStorage.setItem('sled_tracks_v', '2'); }   // tracks got longer: old times don't compare
 export const bestTimes = () => { try { return JSON.parse(localStorage.getItem('sled_best') || '{}'); } catch { return {}; } };
 const loadGhost = id => { try { return JSON.parse(localStorage.getItem('sled_ghost_' + id) || 'null'); } catch { return null; } };
 
@@ -87,6 +89,27 @@ export class SledGame {
     this.sprayPts.frustumCulled = false; scene.add(this.sprayPts);
   }
 
+  respawnWind(st, anywhere = false) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    st.m.position.set(side * (0.5 + Math.random() * 1.6), 0.1 + Math.random() * 1.6, anywhere ? -3 + Math.random() * 6 : -3 - Math.random() * 1.5);
+    st.len = 0.5 + Math.random() * 0.9; st.v = 14 + Math.random() * 10;
+  }
+  updateWind(dt) {
+    const p = this.player, on = p.boostT > 0, k = on ? 1 : Math.min(1, (p.draftT || 0) / DRAFT.build);
+    this.windK = (this.windK || 0) + (k - (this.windK || 0)) * Math.min(1, dt * 6);
+    const K = this.windK;
+    this.wind.visible = K > 0.03 && !p.off;
+    if (!this.wind.visible) return;
+    this.windM.opacity = 0.25 + K * 0.65;
+    this.windM.color.setHex(on ? 0x8cc8ff : 0xb4d8ff);
+    const n = Math.round(6 + K * 20);
+    this.windS.forEach((st, i) => {
+      st.m.visible = i < n;
+      st.m.position.z += st.v * (0.5 + K) * dt;
+      st.m.scale.z = st.len * (0.5 + K * (on ? 2 : 1.2));
+      if (st.m.position.z > 3) this.respawnWind(st);
+    });
+  }
   racer(o) {
     const M = makeSledder(this.mats, o.color, o.ghost);
     this.scene.add(M.root);
@@ -98,6 +121,15 @@ export class SledGame {
     const mode = this.opts.mode || 'race';
     this.racers = [];
     this.player = this.racer({ x: 0, color: '#c0392b', name: 'You', isPlayer: true });
+    // wind streaks round your sled: they build up while you draft and rush past during the boost
+    const wind = this.wind = new THREE.Group(); this.player.model.root.add(wind);
+    this.windM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false });
+    this.windS = [];
+    for (let i = 0; i < 26; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 1), this.windM);
+      const st = { m, seed: Math.random() }; this.respawnWind(st, true); wind.add(m); this.windS.push(st);
+    }
+    wind.visible = false;
     this.racers.push(this.player);
     if (mode === 'race') {
       const n = clamp(this.opts.bots ?? 3, 1, 5);
@@ -238,14 +270,15 @@ export class SledGame {
       // drafting: tuck in close behind another sled and its slipstream builds your speed (and lets you pass the top speed)
       let behind = false;
       for (const o of this.racers) { if (o === r || o.ghost || (o.state !== 'go' && o.state !== 'air')) continue; const dz = r.z - o.z; if (dz > 1.2 && dz < 8 && Math.abs(o.x - r.x) < 1.1) { behind = true; break; } }
-      r.draftT = behind ? Math.min(3, (r.draftT || 0) + dt) : Math.max(0, (r.draftT || 0) - dt * 2);
-      if (r.isPlayer) { if (r.draftT > 0.6 && !r.draftShown) { r.draftShown = true; this.msg('Drafting!', 'Stay in their slipstream to build speed', 1.4); } if (r.draftT === 0) r.draftShown = false; }
+      r.draftT = behind && !(r.boostT > 0) ? (r.draftT || 0) + dt : Math.max(0, (r.draftT || 0) - dt * 1.5);   // no charging up during a boost
+      if (r.draftT >= DRAFT.build) { r.draftT = 0; r.boostT = DRAFT.boost; if (r.isPlayer) Sfx.play('whoosh'); }   // slingshot out of the slipstream
+      if (r.boostT > 0) r.boostT -= dt;
       let a = S.gravity * Math.cos(r.heading) - S.friction - S.drag * r.speed * r.speed;
-      if (r.draftT > 0.6) a += 1.0 + r.draftT * 0.8;
+      if (r.boostT > 0) a += DRAFT.push;
       if (inp.tuck) a += S.tuck;
       if (inp.brake) a -= S.brake;
       a -= Math.abs(inp.steer) * r.speed * 0.05;               // carving costs a little speed
-      const cap = S.max + Math.min(3, r.draftT || 0), ns = Math.max(r.speed + a * dt, inp.brake ? 0 : Math.min(r.speed, S.min));
+      const cap = S.max + (r.boostT > 0 ? DRAFT.over : 0), ns = Math.max(r.speed + a * dt, inp.brake ? 0 : Math.min(r.speed, S.min));
       r.speed = ns > cap ? Math.max(cap, Math.min(ns, r.speed - 3 * dt)) : ns;     // over the cap (a draft ended): ease back down
     } else r.speed = Math.max(0, r.speed - S.drag * r.speed * r.speed * dt);
     r.x += Math.sin(r.heading) * r.speed * dt; r.z -= Math.cos(r.heading) * r.speed * dt;
@@ -330,7 +363,7 @@ export class SledGame {
     r.x = o.x + side * (HIT_R[o.kind] + 0.6); if (Math.abs(r.x) > HALFW - 0.8) r.x = o.x - side * (HIT_R[o.kind] + 0.6);
     if (light) { o.gone = true; o.obj.visible = false; this.puff({ x: o.x, z: o.z, h: 1 }, 40); }
     this.puff(r, 26);
-    if (r.isPlayer) { Sfx.play('thud'); this.msg(light ? 'Splat! Right through a snowman' : o.kind === 'cottage' ? 'Bonk! Into a cottage' : o.kind === 'rock' ? 'Ouch! A rock' : 'Thwump! Into a tree', 'Back to the slowest speed'); this.shake = 0.5; }
+    if (r.isPlayer) { Sfx.play('thud'); this.shake = 0.5; }
   }
   fall(r, v) {
     r.state = 'fall'; r.fallT = 1.4; r.fallIn = v; r.vy = 0;
@@ -439,6 +472,7 @@ export class SledGame {
       M.P.armL.rotation.x = M.P.armR.rotation.x = r.lastInp && r.lastInp.brake ? 1.4 : 0.9;
     }
     if (this.ghost) this.ghost.model.root.visible = !this.ghost.done;
+    if (this.wind) this.updateWind(dt);
     // camera above and behind the player, looking down the hill
     const p = this.player, cam = this.camera, py = this.gy(p.z) + p.h;
     const want = new THREE.Vector3(p.x * 0.8, py + 9.5, p.z + 9);

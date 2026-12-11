@@ -12,10 +12,10 @@ export const groundAt = (z, L) => z >= -L - 8 ? groundY(z) : groundY(-L - 8) - (
 export const HALFW = 15;                   // track half-width
 
 export const TRACKS = [
-  { id: 'bunny', name: 'Bunny Hill', blurb: 'Short and gentle: a few trees and snowmen, one ravine with a wide bridge.', seed: 11, L: 360, trees: 0.6, snowmen: 1.2, rocks: 0.3, cottages: 0.2, ravines: 1, bridgeW: 4.4 },
-  { id: 'pines', name: 'Pine Forest', blurb: 'Weave through thick pines and rocks. Two ravines.', seed: 27, L: 520, trees: 1.7, snowmen: 0.5, rocks: 0.8, cottages: 0.2, ravines: 2, bridgeW: 3.4 },
-  { id: 'village', name: 'Cottage Run', blurb: 'Down through a hillside village: cottages, snowmen and fences of trees.', seed: 53, L: 560, trees: 0.8, snowmen: 1.0, rocks: 0.4, cottages: 1.2, ravines: 2, bridgeW: 3.4 },
-  { id: 'ridge', name: 'Ravine Ridge', blurb: 'The long one: four ravines, narrow bridges and big jumps.', seed: 91, L: 700, trees: 1.1, snowmen: 0.6, rocks: 1.0, cottages: 0.4, ravines: 4, bridgeW: 3.0 },
+  { id: 'bunny', name: 'Bunny Hill', blurb: 'Short and gentle: a few trees and snowmen, one ravine with a wide bridge.', seed: 11, L: 620, trees: 0.6, snowmen: 1.2, rocks: 0.3, cottages: 0.2, ravines: 1, bridgeW: 4.4 },
+  { id: 'pines', name: 'Pine Forest', blurb: 'Weave through thick pines and rocks. Two ravines.', seed: 27, L: 880, trees: 1.7, snowmen: 0.5, rocks: 0.8, cottages: 0.2, ravines: 2, bridgeW: 3.4 },
+  { id: 'village', name: 'Cottage Run', blurb: 'Down through a hillside village: cottages, snowmen and fences of trees.', seed: 53, L: 940, trees: 0.8, snowmen: 1.0, rocks: 0.4, cottages: 1.2, ravines: 2, bridgeW: 3.4 },
+  { id: 'ridge', name: 'Ravine Ridge', blurb: 'The long one: four ravines, narrow bridges and big jumps.', seed: 91, L: 1180, trees: 1.1, snowmen: 0.6, rocks: 1.0, cottages: 0.4, ravines: 4, bridgeW: 3.0 },
 ];
 
 export function rng(seed) {             // mulberry32
