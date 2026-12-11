@@ -2,6 +2,7 @@
 import { Sfx, Music } from './shared/audio.js';
 import { SnowballGame } from './snowball/game.js';
 import { MAPS } from './snowball/maps.js';
+import { MarketGame } from './market/game.js';
 
 const $ = id => document.getElementById(id);
 const DEFAULTS = { map: 'park', mode: 'ffa', allies: 3, enemies: 4, bots: 5, maxCold: 5, lives: 3, difficulty: 'normal', sensitivity: 1, pixelLines: 540 };
@@ -45,6 +46,7 @@ musicLabel();
 document.querySelectorAll('.card.live').forEach(c => c.onclick = () => {
   Sfx.play('click');
   if (c.dataset.game === 'snowball') { renderLobby(); show('sb-lobby'); }
+  if (c.dataset.game === 'market') launchMarket();
 });
 
 // ---------- Snowball Fight lobby ----------
@@ -88,6 +90,19 @@ function launch() {
   if (new URLSearchParams(location.search).has('nolock')) game.setPaused(false); // automated tests
   else game.canvas.requestPointerLock();
 }
+// Christmas Market: no lobby, straight in (uses the Snowball Fight pixel size + mouse speed settings).
+function launchMarket() {
+  if (game) { game.dispose(); game = null; }
+  show('game');
+  Music.setVolume(0.16);
+  game = new MarketGame({ pixelLines: settings.pixelLines, sensitivity: settings.sensitivity });
+  window.__game = game;
+  if (new URLSearchParams(location.search).has('nolock')) game.setPaused(false);
+  else game.canvas.requestPointerLock();
+}
+$('mk-resume').onclick = () => game && game.canvas.requestPointerLock();
+$('mk-quit').onclick = () => leaveGame('hub');
+
 function leaveGame(to) {
   if (game) { game.dispose(); game = null; }
   Music.setVolume(0.32);
@@ -107,4 +122,5 @@ if (q.get('play') === 'snowball') {
   for (const k of ['map', 'mode', 'difficulty']) if (q.get(k)) settings[k] = q.get(k);
   for (const k of ['bots', 'allies', 'enemies', 'maxCold', 'lives']) if (q.get(k)) settings[k] = +q.get(k);
   launch();
-} else show('hub');
+} else if (q.get('play') === 'market') launchMarket();
+else show('hub');

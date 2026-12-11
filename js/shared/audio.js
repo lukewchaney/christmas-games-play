@@ -99,6 +99,13 @@ export const Sfx = {
       case 'click': tone(t, 1200, 0.06, { vol: 0.06 * vol, type: 'triangle' }); break;
       case 'count': bell(t, 1047, 0.5, 0.09 * vol, sfxBus); break;
       case 'go': bell(t, 1568, 0.9, 0.1 * vol, sfxBus); bell(t + 0.06, 2093, 0.9, 0.06 * vol, sfxBus); break;
+      // Christmas Market
+      case 'buy': [1319, 1568, 2093].forEach((f, i) => bell(t + i * 0.07, f, 0.7, 0.07 * vol, sfxBus)); break;   // shop door bell
+      case 'sip': noise(t, 0.35, { type: 'lowpass', f0: 500, f1: 260, q: 4, vol: 0.18 * vol, attack: 0.08 }); break;
+      case 'crunch': noise(t, 0.09, { f0: 2600, q: 0.7, vol: 0.22 * vol }); noise(t + 0.11, 0.08, { f0: 2200, q: 0.7, vol: 0.16 * vol }); break;
+      case 'shake': for (let i = 0; i < 4; i++) noise(t + i * 0.09, 0.07, { type: 'highpass', f0: 3500, q: 0.6, vol: 0.12 * vol }); break;
+      case 'tink': bell(t, 2637, 0.6, 0.08 * vol, sfxBus); bell(t + 0.05, 3520, 0.4, 0.04 * vol, sfxBus); break;
+      case 'whoosh': noise(t, 0.5, { f0: 300, f1: 900, q: 0.6, vol: 0.1 * vol, attack: 0.15 }); break;
     }
   },
 };
@@ -161,4 +168,63 @@ export const Music = {
     if (musicOn) this.start(); else this.stop();
     return musicOn;
   },
+};
+
+// ---- Carol singers (Christmas Market): "Deck the Halls" (traditional, public domain) sung by three soft "ooh" voices.
+// setLevel(0..1) = how close you are to the singers.
+const DECK = [
+  ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 1], ['D4', 1], ['E4', 1], ['C4', 1],
+  ['D4', 0.5], ['E4', 0.5], ['F4', 0.5], ['D4', 0.5], ['E4', 1.5], ['D4', 0.5], ['C4', 1], ['B3', 1], ['C4', 2], ['R', 2],
+  ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 1], ['D4', 1], ['E4', 1], ['C4', 1],
+  ['D4', 0.5], ['E4', 0.5], ['F4', 0.5], ['D4', 0.5], ['E4', 1.5], ['D4', 0.5], ['C4', 1], ['B3', 1], ['C4', 2], ['R', 2],
+  ['D4', 1.5], ['E4', 0.5], ['F4', 1], ['D4', 1], ['E4', 1.5], ['F4', 0.5], ['G4', 1], ['D4', 1],
+  ['E4', 0.5], ['F#4', 0.5], ['G4', 1], ['A4', 0.5], ['B4', 0.5], ['C5', 1], ['B4', 1], ['A4', 1], ['G4', 2], ['R', 2],
+  ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 1], ['D4', 1], ['E4', 1], ['C4', 1],
+  ['A4', 0.5], ['A4', 0.5], ['A4', 0.5], ['A4', 0.5], ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 2], ['R', 6],
+];
+const NOTE = { B3: 59, C4: 60, D4: 62, E4: 64, F4: 65, 'F#4': 66, G4: 67, A4: 69, B4: 71, C5: 72 };
+const SCALE = [0, 2, 4, 5, 7, 9, 11];
+function thirdBelow(m) {                               // the diatonic third below in C major (alto line)
+  const pc = ((m % 12) + 12) % 12, oct = Math.floor(m / 12);
+  let i = SCALE.indexOf(pc); if (i < 0) return m - 3;
+  i -= 2; let o = oct; if (i < 0) { i += 7; o--; }
+  return o * 12 + SCALE[i];
+}
+function ooh(t, freq, dur, vol, bus) {                 // a soft sung vowel: two detuned saws, vibrato, warm filter
+  const g = ctx.createGain(), f = ctx.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.value = 900; f.Q.value = 1.5;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.09);
+  g.gain.setValueAtTime(vol, t + Math.max(0.1, dur - 0.08)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.15);
+  const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 5.2; lg.gain.value = freq * 0.006; lfo.connect(lg);
+  for (const det of [-5, 5]) {
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = freq; o.detune.value = det; lg.connect(o.frequency);
+    o.connect(f); o.start(t); o.stop(t + dur + 0.2);
+  }
+  lfo.start(t); lfo.stop(t + dur + 0.2);
+  f.connect(g); g.connect(bus);
+}
+let carolBus = null, carolTimer = null, carolNext = 0, carolIdx = 0;
+const CBEAT = 60 / 100;
+function scheduleCarol() {
+  while (carolNext < ctx.currentTime + 0.3) {
+    const [n, beats] = DECK[carolIdx], dur = beats * CBEAT;
+    if (n !== 'R') {
+      const m = NOTE[n];
+      ooh(carolNext, midiHz(m), dur * 0.95, 0.07, carolBus);
+      ooh(carolNext, midiHz(thirdBelow(m)), dur * 0.95, 0.045, carolBus);
+      if (beats >= 1) ooh(carolNext, midiHz(m - 12), dur * 0.95, 0.03, carolBus);
+    }
+    carolNext += dur;
+    carolIdx = (carolIdx + 1) % DECK.length;
+  }
+}
+export const Carol = {
+  start() {
+    if (!ensure() || carolTimer) return;
+    if (!carolBus) { carolBus = ctx.createGain(); carolBus.gain.value = 0; carolBus.connect(master); }
+    carolNext = ctx.currentTime + 0.2; carolIdx = 0;
+    carolTimer = setInterval(scheduleCarol, 100);
+  },
+  setLevel(v) { if (carolBus) carolBus.gain.setTargetAtTime(Math.max(0, Math.min(1, v)), ctx.currentTime, 0.3); },
+  stop() { if (carolTimer) { clearInterval(carolTimer); carolTimer = null; } if (carolBus) carolBus.gain.setTargetAtTime(0, ctx.currentTime, 0.2); },
 };

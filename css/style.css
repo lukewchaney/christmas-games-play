@@ -78,6 +78,22 @@ input[type=range] { accent-color: var(--red); width: 160px; }
 /* ---------- game ---------- */
 #game-root { position: fixed; inset: 0; z-index: 5; background: #000; }
 #game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Christmas Market HUD */
+#mk-hud { position: absolute; inset: 0; pointer-events: none; font-family: var(--sans); color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); user-select: none; }
+#mk-dot { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, .85); box-shadow: 0 0 2px #000; }
+#mk-prompt { position: absolute; top: 57%; left: 0; right: 0; text-align: center; font-size: 17px; line-height: 1.7; }
+#mk-prompt b { background: rgba(255, 255, 255, .9); color: var(--ink); padding: 1px 7px; border-radius: 5px; text-shadow: none; font-size: 14px; }
+#mk-prompt .sub { font-size: 14px; opacity: .85; }
+#mk-toast { position: absolute; top: 22%; left: 0; right: 0; text-align: center; opacity: 0; transition: opacity .4s, transform .4s; transform: scale(.94); }
+#mk-toast.show { opacity: 1; transform: scale(1); }
+#mk-toast .big { font-family: var(--serif); font-size: 40px; color: #fff3dc; text-shadow: 0 0 16px rgba(255, 190, 110, .7), 0 2px 0 #7a1f17; }
+#mk-toast .small { font-size: 17px; margin-top: 6px; }
+#mk-say { position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%); max-width: min(720px, 86vw); background: rgba(20, 16, 30, .7); border: 2px solid rgba(233, 196, 106, .7);
+  border-radius: 10px; padding: 9px 16px; font-size: 17px; opacity: 0; transition: opacity .35s; text-align: center; }
+#mk-say.show { opacity: 1; }
+#mk-say b { color: #ffd98a; }
+#mk-help { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; font-size: 13px; opacity: .7; }
+#mk-help b { color: #ffe2a0; }
 #sb-hud { position: absolute; inset: 0; pointer-events: none; font-family: var(--sans); text-shadow: 0 1px 3px rgba(0, 0, 0, .6); user-select: none; }
 #sb-frost { position: absolute; inset: 0; opacity: 0; transition: opacity .4s;
   background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0) 45%, rgba(190, 225, 255, .55) 75%, rgba(235, 248, 255, .95) 100%); }

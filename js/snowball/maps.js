@@ -731,7 +731,8 @@ function buildFort(w) {
   const via = q => ({ x: q.x, z: q.z, via: true });
   w.navLevel = p => { const l = levelOf(p); return l.stair ? 'stair' : l.level; };
   w.nav = (p, goal) => {
-    const A = levelOf(p), B = levelOf(goal), cb = chain(B.level || 'ground');
+    const A = levelOf(p), B0 = levelOf(goal);
+    const B = { level: B0.stair ? B0.stair.parent : B0.level }, cb = chain(B.level);   // a goal on a stair counts as the level the stair starts from
     if (A.stair) {                                                    // on a stair: carry on up, or go back down
       const L = A.stair;
       if (cb.includes(L.name)) return near(p, L.topEnd) ? via(L.entry) : via(L.topEnd);
@@ -746,6 +747,7 @@ function buildFort(w) {
       return via(la === 'ground' ? groundNav(p, C.bottom) : C.bottom);
     }
     const L = levels[la];                                             // the goal is elsewhere: go down this level's stair
+    if (!L) return groundNav(p, goal);
     return near(p, L.entry) ? via(L.topEnd) : via(L.entry);
   };
   // Lookout spots NPCs sometimes climb to (yaw = which way to look out).

@@ -24,11 +24,11 @@
       <p>First-person snowball battles in the park, a snow fort and a snowy village.</p>
       <span class="badge play">Play</span>
     </button>
-    <button class="card soon" disabled>
+    <button class="card live" data-game="market">
       <div class="art art-market"><span>🏮</span></div>
       <h2>Christmas Market</h2>
-      <p>Wander the stalls. Spiced wine, snow globes, scarves and a scavenger hunt.</p>
-      <span class="badge">Coming soon</span>
+      <p>Wander an evening market: hot chocolate, snow globes, a carousel, carol singers and a giant tree.</p>
+      <span class="badge play">Play</span>
     </button>
     <button class="card soon" disabled>
       <div class="art art-sled"><span>🛷</span></div>
@@ -97,6 +97,21 @@
 
 <!-- ===== In-game ===== -->
 <div id="game-root" class="hidden">
+  <div id="mk-hud" class="hidden">
+    <div id="mk-dot"></div>
+    <div id="mk-prompt"></div>
+    <div id="mk-toast"></div>
+    <div id="mk-say"></div>
+    <div id="mk-help"><b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away · <b>M</b> music · <b>Esc</b> pause</div>
+  </div>
+  <div id="mk-pause" class="overlay hidden">
+    <div class="panel small-panel">
+      <h2>Christmas Market</h2>
+      <p class="muted">Click <b>Walk in</b> to lock the mouse. Press <b>Esc</b> any time to pause.</p>
+      <button id="mk-resume" class="big-btn">Walk in</button>
+      <div class="btn-row"><button id="mk-quit" class="ghost">Main menu</button></div>
+    </div>
+  </div>
   <div id="sb-hud" class="hidden">
     <div id="sb-frost"></div>
     <div id="sb-splats"></div>
