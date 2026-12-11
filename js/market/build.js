@@ -595,7 +595,9 @@ function lamp(w, x, z, withLight) {
 
 // Town houses with stepped/pointed gables facing the square, along one side.
 // side: 'n' | 's' | 'e' | 'w'; skip = [a0, a1] range left open (the church).
+// Uses its own seeded random numbers so the houses (and their front doors, the Scavenger Hunt homes) are the same for everyone.
 function houseRow(w, side, skip = null) {
+  const R = w.houseRng, pick = a => a[Math.floor(R() * a.length)];
   const PAL = ['#d8a35a', '#c86a4a', '#e8dcc0', '#7fa7a0', '#b5525a', '#e3c27a', '#8a9ac8', '#d98c5f', '#f0e6d2', '#9c6b8e'];
   const E = HALF + 1.2;                       // facade line
   let a = -HALF - 10;
@@ -628,6 +630,9 @@ function houseRow(w, side, skip = null) {
     else if (side === 'w') { x = -E; z = -mid; ry = Math.PI / 2; }
     else { x = E; z = mid; ry = -Math.PI / 2; }
     w.add(g, x, 0, z, ry);
+    // the front door: middle column of the bottom row of the facade texture (front face at local z = 0)
+    const dc = Math.floor(cols / 2), lx = ((dc * 32 + 16) / (32 * cols) - 0.5) * wdt;
+    w.doors.push({ x: x + lx * Math.cos(ry), z: z - lx * Math.sin(ry), ry, side, colour });
     a += wdt;
   }
 }
@@ -731,6 +736,8 @@ export function buildMarket(w) {
     const t = makePineTree(m, 3.2, 1.2); w.add(t, x, 0, z, R() * 6); w.cyl(x, z, 0.6, 0, 2);
     const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.5, 0.6, 10), w.mk.plank); tub.position.set(x, 0.3, z); w.scene.add(tub);
   }
+  w.doors = [];
+  { let a = 12345; w.houseRng = () => { a = (a * 16807) % 2147483647; return a / 2147483647; }; }
   houseRow(w, 'n', [-14.2, 14.2]); houseRow(w, 's'); houseRow(w, 'w'); houseRow(w, 'e');
   church(w);
   nativity(w);

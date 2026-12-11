@@ -12,6 +12,7 @@ import { NavGrid } from './nav.js';
 import { ITEMS, makeHeld, makeNpcHeld } from './held.js';
 import { skate } from '../shared/ice.js';
 import { TouchControls, isTouch } from '../shared/touch.js';
+import { Hunt } from './hunt.js';
 
 const CFG = { walk: 3.4, run: 6.0, accel: 30, airAccel: 8, jumpV: 5.0, gravity: 14, eye: 1.62, radius: 0.34, reach: 3.2 };
 const COATS = [0xc0392b, 0x23804c, 0x2f6fd0, 0x8e44ad, 0xe67e22, 0x16a085, 0xd4ac0d, 0x6d7b8d, 0xc2185b, 0x795548, 0x34495e, 0x9b2d2d, 0x2c3e50, 0xa0522d];
@@ -42,6 +43,7 @@ export class MarketGame {
     this.setupPeople();
     this.bindInput();
     this.setupHud();
+    if (opts.hunt) this.hunt = new Hunt(this, opts.hunt);     // Scavenger Hunt (online)
     Carol.start();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -208,6 +210,7 @@ export class MarketGame {
       if (e.code === 'KeyE') this.interact();
       if (e.code === 'KeyQ' && this.held) { this.toast('You tuck the ' + this.held.info.name + ' away.'); this.setHeld(null); }
       if (e.code === 'KeyM') Music.toggle();
+      if (e.code === 'Tab' && this.hunt) { e.preventDefault(); this.$('mk-hunt').classList.toggle('folded'); }
     };
     this.onKeyUp = e => { this.keys.delete(e.code); };
     this.onMouseMove = e => {
@@ -219,7 +222,7 @@ export class MarketGame {
     this.onMouseDown = e => {
       if (document.pointerLockElement !== c) { c.requestPointerLock(); return; }
       Sfx.unlock();
-      if (e.button === 0) { if (this.aim && (this.aim.kind === 'cross' || this.aim.kind === 'door')) this.interact(); else this.useHeld(); }
+      if (e.button === 0) { if (this.aim && (this.aim.kind === 'cross' || this.aim.kind === 'door' || this.aim.kind === 'hunt' || this.aim.kind === 'home')) this.interact(); else this.useHeld(); }
       if (e.button === 2) this.interact();
     };
     this.onLockChange = () => { if (!this.touch) this.setPaused(document.pointerLockElement !== c); };
@@ -236,7 +239,7 @@ export class MarketGame {
         onLook: (dx, dy) => { const s = 0.0022 * (this.opts.sensitivity || 1); p.yaw -= dx * s; p.pitch = clamp(p.pitch - dy * s, -1.45, 1.45); },
         onJump: () => { if (p.seat) this.standUp(); else p.wantJump = true; },
         onCrouch: () => { if (this.held) { this.toast('You tuck the ' + this.held.info.name + ' away.'); this.setHeld(null); } },
-        onPrimary: d => { if (!d) return; Sfx.unlock(); if (this.aim && (this.aim.kind === 'cross' || this.aim.kind === 'door')) this.interact(); else this.useHeld(); },
+        onPrimary: d => { if (!d) return; Sfx.unlock(); if (this.aim && (this.aim.kind === 'cross' || this.aim.kind === 'door' || this.aim.kind === 'hunt' || this.aim.kind === 'home')) this.interact(); else this.useHeld(); },
         onSecondary: d => { if (d) { Sfx.unlock(); this.interact(); } },
         onPause: () => this.setPaused(true),
         labels: { primary: 'Use', secondary: 'Buy / Sit' },
@@ -257,6 +260,7 @@ export class MarketGame {
     const p = this.player, w = this.world;
     const o = this.tmpO.copy(this.camera.position), d = this.camera.getWorldDirection(this.tmpD);
     if (p.seat) return { kind: 'seat', text: p.seat.kind === 'carousel' ? 'Get off the carousel' : 'Stand up' };
+    if (this.hunt) { const h = this.hunt.target(o, d); if (h) return h; }
     // the golden cross on the altar: look at it from close by
     const ac = w.altarCross;
     if (ac) {
@@ -268,7 +272,7 @@ export class MarketGame {
       const vx = nd.x - o.x, vz = nd.z - o.z, dd = Math.hypot(vx, vz) || 1;
       if ((vx * d.x + vz * d.z) / (dd * (Math.hypot(d.x, d.z) || 1)) > 0.55) return { kind: 'door', text: 'Go back through the door to the church' };
     }
-    for (const L of w.links) {
+    if (!this.hunt) for (const L of w.links) {          // (no leaving for another game in the middle of a hunt)
       const vx = L.x - o.x, vz = L.z - o.z, dd = Math.hypot(vx, vz);
       if (dd < L.r && (vx * d.x + vz * d.z) / ((dd || 1) * (Math.hypot(d.x, d.z) || 1)) > 0.5) return { kind: 'link', link: L, text: L.text };
     }
@@ -301,6 +305,7 @@ export class MarketGame {
     if (this.paused) return;
     const t = this.aim, p = this.player;
     if (!t) return;
+    if (this.hunt && this.hunt.interact(t)) return;
     if (t.kind === 'seat') return this.standUp();
     if (t.kind === 'cross') return this.teleport('nativity');
     if (t.kind === 'door') return this.teleport('church');
@@ -311,6 +316,7 @@ export class MarketGame {
       if (info.item) {
         this.setHeld(info.item);
         Sfx.play('buy');
+        if (this.hunt) this.hunt.bought(info.item);
         this.say(info.name, `${pick(KEEPER_HI)} ${info.say}`);
         this.toast(`You got ${an(ITEMS[info.item].name)}.`, `Left-click: ${ITEMS[info.item].verb.toLowerCase()}`);
       } else { this.say(info.name, `${pick(KEEPER_HI)} ${info.say}`); Sfx.play('click'); }
@@ -388,6 +394,8 @@ export class MarketGame {
   update(dt) {
     this.time += dt;
     const p = this.player, w = this.world;
+    if (this.hunt) this.hunt.update(dt);
+    const frozen = this.hunt && this.hunt.frozen;
     // carousel turns, horses rise and fall
     const c = w.carousel;
     c.angle += c.speed * dt; c.rot.rotation.y = c.angle;
@@ -407,8 +415,8 @@ export class MarketGame {
       p.vel.set(0, 0, 0);
     } else {
       const tm = this.touch ? this.touch.move : { f: 0, s: 0 };
-      const f = clamp((this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) + tm.f, -1, 1);
-      const s = clamp((this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) + tm.s, -1, 1);
+      const f = frozen ? 0 : clamp((this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) + tm.f, -1, 1);
+      const s = frozen ? 0 : clamp((this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) + tm.s, -1, 1);
       const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
       const wish = this.tmpD.set(fx * f + rx * s, 0, fz * f + rz * s); if (wish.lengthSq() > 1) wish.normalize();
       const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? CFG.run : CFG.walk;
@@ -419,6 +427,7 @@ export class MarketGame {
         const dvx = wish.x * speed - p.vel.x, dvz = wish.z * speed - p.vel.z, dl = Math.hypot(dvx, dvz);
         if (dl > 0) { const k = Math.min(1, acc / dl); p.vel.x += dvx * k; p.vel.z += dvz * k; }
       }
+      if (frozen) p.wantJump = false;
       if (p.wantJump && p.onGround) { p.vel.y = CFG.jumpV; p.onGround = false; Sfx.play('jump'); }
       p.wantJump = false;
       p.vel.y -= CFG.gravity * dt;
@@ -629,7 +638,7 @@ export class MarketGame {
   setupHud() {
     this.$('mk-hud').classList.remove('hidden');
     this.$('mk-pause').classList.toggle('hidden', !this.paused);
-    this.toast('Christmas Market', 'Wander, browse the stalls and enjoy the evening', 3.5);
+    if (!this.opts.hunt) this.toast('Christmas Market', 'Wander, browse the stalls and enjoy the evening', 3.5);
   }
   set(id, html) { if (this._hud[id] !== html) { this._hud[id] = html; this.$(id).innerHTML = html; } }
   toast(big, small = '', t = 2.6) {
@@ -644,10 +653,12 @@ export class MarketGame {
     let prompt = a ? (a.kind === 'cross' ? `<span class="cross-q">${a.text}</span><br><span class="sub"><b>Click</b> or <b>E</b></span>` : `<b>E</b> ${a.text}`) : '';
     if (this.held && !(a && a.kind === 'seat')) prompt += `${prompt ? '<br>' : ''}<span class="sub"><b>Click</b> ${this.held.info.verb.toLowerCase()} · <b>Q</b> put away</span>`;
     this.set('mk-prompt', prompt);
+    if (this.hunt) this.set('mk-hunt', this.hunt.hud());
   }
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    if (this.hunt) this.hunt.dispose();
     if (this.touch) this.touch.dispose();
     Carol.stop();
     document.removeEventListener('keydown', this.onKeyDown);

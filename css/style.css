@@ -237,3 +237,18 @@ tr.me td { font-weight: 700; } tr.gone td { opacity: .5; }
 .touch-on #sl-speed { right: auto; left: 50%; transform: translateX(-50%); bottom: 14px; }
 .touch-on #sl-pos { right: 80px; }
 .touch-on #sl-progress { right: 116px; top: 90px; bottom: 120px; }
+
+/* Christmas Market: Scavenger Hunt list + results */
+#mk-hunt { position: absolute; top: 12px; left: 14px; min-width: 210px; max-width: 280px; background: rgba(20, 16, 30, .62); border: 2px solid rgba(233, 196, 106, .6); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+#mk-hunt .hd { font-family: var(--serif); font-size: 18px; color: #ffe2a0; display: flex; justify-content: space-between; gap: 12px; }
+#mk-hunt .hd span { font-family: var(--sans); color: #fff; font-variant-numeric: tabular-nums; }
+#mk-hunt ul { list-style: none; margin: 6px 0; padding: 0; line-height: 1.55; }
+#mk-hunt li.got { opacity: .6; text-decoration: line-through; }
+#mk-hunt .go-home { color: #b8ffb0; font-weight: 700; margin: 4px 0; }
+#mk-hunt .who { font-size: 13px; opacity: .9; }
+#mk-hunt .dot, #mk-results .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+#mk-hunt.folded ul, #mk-hunt.folded .who { display: none; }
+#mk-results table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+#mk-results td { padding: 4px 8px; color: var(--ink); text-align: left; }
+#mk-results tr.me td { font-weight: 700; background: #fff6f2; }
+.touch-on #mk-hunt { top: 8px; left: 8px; font-size: 12px; min-width: 170px; }

@@ -97,6 +97,38 @@
 </section>
 
 <!-- ===== Sled Race lobby ===== -->
+<section id="mk-lobby" class="screen hidden">
+  <div class="panel lobby">
+    <h1 class="lobby-title">🏮 Christmas Market</h1>
+    <div class="lobby-grid">
+      <div class="col">
+        <h3>Game mode</h3>
+        <div class="seg-btns" id="mk-mode-pick">
+          <button data-v="wander">Wander</button>
+          <button data-v="hunt">Scavenger Hunt</button>
+        </div>
+        <p class="muted small" id="mk-mode-note"></p>
+        <div id="mk-hunt-opts">
+          <div class="row"><label>Things to find</label><div class="stepper" data-k="items" data-min="3" data-max="8"></div></div>
+          <div class="row"><label>Room</label><input type="text" id="mk-room" maxlength="24"></div>
+          <div class="row"><label>Your name</label><input type="text" id="mk-name" maxlength="16"></div>
+          <div class="row"><button id="mk-connect" class="ghost">Connect</button><span id="mk-net-status" class="muted small"></span></div>
+          <div id="mk-players" class="muted small"></div>
+          <div class="row"><label>Server</label><input type="text" id="mk-server" placeholder="wss://lukespc.tail361810.ts.net/sled"></div>
+        </div>
+      </div>
+      <div class="col">
+        <h3>How to play</h3>
+        <ul class="howto" id="mk-howto"></ul>
+      </div>
+    </div>
+    <div class="lobby-buttons">
+      <button id="mk-back" class="ghost">← Back</button>
+      <button id="mk-start" class="big-btn">Walk in</button>
+    </div>
+  </div>
+</section>
+
 <section id="sl-lobby" class="screen hidden">
   <div class="panel lobby">
     <h1 class="lobby-title">🛷 Sled Race</h1>
@@ -150,6 +182,7 @@
     <div id="mk-prompt"></div>
     <div id="mk-toast"></div>
     <div id="mk-say"></div>
+    <div id="mk-hunt" class="hidden"></div>
     <div id="mk-help"><b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away · <b>M</b> music · <b>Esc</b> pause</div>
   </div>
   <div id="mk-pause" class="overlay hidden">
@@ -158,6 +191,14 @@
       <p class="muted">Click <b>Walk in</b> to lock the mouse. Press <b>Esc</b> any time to pause.</p>
       <button id="mk-resume" class="big-btn">Walk in</button>
       <div class="btn-row"><button id="mk-quit" class="ghost">Main menu</button></div>
+    </div>
+  </div>
+  <div id="mk-results" class="overlay hidden">
+    <div class="panel small-panel">
+      <h2 id="mk-res-title"></h2>
+      <p id="mk-res-sub" class="muted"></p>
+      <div id="mk-res-table"></div>
+      <div class="btn-row"><button id="mk-res-menu" class="ghost">Main menu</button><button id="mk-res-lobby" class="big-btn">Back to the lobby</button></div>
     </div>
   </div>
   <div id="sl-hud" class="hidden">

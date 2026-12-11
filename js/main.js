@@ -8,6 +8,7 @@ import { isTouch } from './shared/touch.js';
 import { SledGame, bestTimes, fmtTime } from './sled/game.js';
 import { TRACKS } from './sled/track.js';
 import { SledNet } from './sled/net.js';
+import { RoomNet, DEFAULT_SERVER } from './shared/net.js';
 
 const $ = id => document.getElementById(id);
 const DEFAULTS = { map: 'park', mode: 'ffa', allies: 3, enemies: 4, bots: 5, maxCold: 5, lives: 3, difficulty: 'normal', sensitivity: 1, pixelLines: 540 };
@@ -51,7 +52,7 @@ musicLabel();
 document.querySelectorAll('.card.live').forEach(c => c.onclick = () => {
   Sfx.play('click');
   if (c.dataset.game === 'snowball') { renderLobby(); show('sb-lobby'); }
-  if (c.dataset.game === 'market') launchMarket();
+  if (c.dataset.game === 'market') openMarketLobby();
   if (c.dataset.game === 'tree') launchTree();
   if (c.dataset.game === 'sled') openSledLobby();
 });
@@ -188,12 +189,68 @@ $('mk-resume').onclick = resume;
 $('tr-resume').onclick = resume;
 $('tr-quit').onclick = () => leaveGame('hub');
 $('tr-clear').onclick = () => { if (game && game.clearTree && confirm('Take every decoration off the tree?')) game.clearTree(); };
-$('mk-quit').onclick = () => leaveGame('hub');
+$('mk-quit').onclick = () => leaveGame(game && game.hunt ? 'market' : 'hub');
 
 function leaveGame(to) {
   if (game) { game.dispose(); game = null; }
   Music.setVolume(0.32);
-  if (to === 'lobby') { renderLobby(); show('sb-lobby'); } else if (to === 'sled') openSledLobby(); else { sledCardBest(); show('hub'); }
+  if (to === 'lobby') { renderLobby(); show('sb-lobby'); } else if (to === 'sled') openSledLobby(); else if (to === 'market') openMarketLobby(); else { sledCardBest(); show('hub'); }
+}
+
+// ---------- Christmas Market lobby: Wander (alone) or Scavenger Hunt (online, 2-8 players) ----------
+const mk = { mode: 'wander', items: 6, room: 'christmas', name: '', server: '', ...JSON.parse(localStorage.getItem('mk_settings') || '{}') };
+if (!mk.server) mk.server = DEFAULT_SERVER;
+if (!mk.name) mk.name = sled.name && sled.name !== 'Sledder' ? sled.name : 'Player';
+const saveMk = () => localStorage.setItem('mk_settings', JSON.stringify(mk));
+const mkNet = new RoomNet('market');
+function openMarketLobby() { renderMarketLobby(); show('mk-lobby'); }
+function renderMarketLobby() {
+  const hunt = mk.mode === 'hunt', on = mkNet.status === 'online', n = mkNet.players.size;
+  $('mk-mode-pick').querySelectorAll('button').forEach(b => {
+    b.classList.toggle('sel', b.dataset.v === mk.mode);
+    b.onclick = () => { mk.mode = b.dataset.v; saveMk(); Sfx.play('click'); renderMarketLobby(); };
+  });
+  $('mk-hunt-opts').classList.toggle('hidden', !hunt);
+  $('mk-mode-note').textContent = hunt
+    ? 'Online only, 2 to 8 players. Everyone gets the same list of things to find round the market. Find them all, then get back to your own apartment first to win!'
+    : 'Wander the market at your own pace: no goal, no score.';
+  $('mk-howto').innerHTML = hunt
+    ? '<li>Everyone in the same <b>room</b> presses <b>Connect</b>; the host (first one in) picks how many things and starts.</li><li>Your list is in the top left. Little things are tucked beside stalls, benches, trees and lamp posts: they glow a little. <b>E</b> or <b>click</b> to pick one up.</li><li>Some things on the list you <b>buy</b> at a stall.</li><li>Got everything? Go <b>home</b>: your apartment door has a beam of light in your colour over it. First one through their own door wins.</li><li><b>WASD</b> walk · <b>Shift</b> hurry · <b>Tab</b> hide the list · <b>Esc</b> pause (the hunt keeps going!)</li>'
+    : '<li><b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away</li><li>Hang an ornament on the big tree, ride the carousel, visit the church, skate on the rink.</li><li>The Cosy Cottage door opens the Christmas Tree game; the Sled Hill sign opens Sled Race.</li>';
+  document.querySelectorAll('#mk-lobby .stepper').forEach(st => {
+    const k = st.dataset.k, min = +st.dataset.min, max = +st.dataset.max;
+    st.innerHTML = `<button>−</button><span>${mk[k]}</span><button>+</button>`;
+    const [minus, plus] = st.querySelectorAll('button');
+    minus.onclick = () => { mk[k] = Math.max(min, mk[k] - 1); saveMk(); Sfx.play('click'); renderMarketLobby(); };
+    plus.onclick = () => { mk[k] = Math.min(max, mk[k] + 1); saveMk(); Sfx.play('click'); renderMarketLobby(); };
+  });
+  for (const [id, k] of [['mk-server', 'server'], ['mk-room', 'room'], ['mk-name', 'name']]) if (document.activeElement !== $(id)) $(id).value = mk[k];
+  $('mk-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: mkNet.isHost ? 'Connected: you are the host' : 'Connected: the host starts the hunt', error: 'Could not connect' }[mkNet.status];
+  $('mk-connect').textContent = on ? 'Leave room' : 'Connect';
+  $('mk-players').textContent = on ? `In the room (${n}): ` + [...mkNet.players.values()].map(p => p.name).join(', ') : '';
+  const st = $('mk-start');
+  if (!hunt) { st.disabled = false; st.textContent = 'Walk in'; }
+  else if (!on) { st.disabled = true; st.textContent = 'Connect first'; }
+  else if (!mkNet.isHost) { st.disabled = true; st.textContent = 'Waiting for the host...'; }
+  else if (n < 2) { st.disabled = true; st.textContent = 'Waiting for a friend to join...'; }
+  else { st.disabled = false; st.textContent = 'Start the hunt'; }
+}
+for (const [id, k] of [['mk-server', 'server'], ['mk-room', 'room'], ['mk-name', 'name']]) $(id).oninput = e => { mk[k] = e.target.value.trim(); saveMk(); };
+$('mk-connect').onclick = () => {
+  Sfx.play('click');
+  if (mkNet.status === 'online') { mkNet.close(); renderMarketLobby(); return; }
+  if (!mk.server) { $('mk-net-status').textContent = 'Type the server address first'; return; }
+  mkNet.connect(mk.server, mk.room, mk.name || 'Player');
+};
+mkNet.on.change = () => { if (!$('mk-lobby').classList.contains('hidden')) renderMarketLobby(); };
+mkNet.on.error = msg => { $('mk-net-status').textContent = msg; };
+mkNet.on.start = m => launchHunt(m);
+$('mk-back').onclick = () => { Sfx.play('click'); show('hub'); };
+$('mk-start').onclick = () => { Sfx.play('click'); if (mk.mode === 'hunt') mkNet.go({ items: mk.items }); else launchMarket(); };
+$('mk-res-lobby').onclick = () => leaveGame('market');
+$('mk-res-menu').onclick = () => leaveGame('hub');
+function launchHunt(m) {
+  startGame(() => new MarketGame({ pixelLines: settings.pixelLines, sensitivity: settings.sensitivity, onLink, hunt: { net: mkNet, seed: m.seed, order: m.order || [], count: (m.opts && m.opts.items) || 6 } }), 0.16);
 }
 
 $('pause-resume').onclick = resume;
