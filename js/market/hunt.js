@@ -17,6 +17,9 @@ export const HUNT_THINGS = {
   pinecone: { name: 'Pine cone' }, candle: { name: 'Candle' }, robin: { name: 'Toy robin' }, cookie: { name: 'Star cookie' },
 };
 // Things to buy at a stall (must be stall items in build.js STALLS).
+// pictures for the bag sidebar
+const ICONS = { mitten: '🧤', bell: '🔔', soldier: '💂', star: '⭐', present: '🎁', stocking: '🧦', pinecone: '🌰', candle: '🕯️', robin: '🐦', cookie: '🍪',
+  cocoa: '☕', gingerbread: '❤️', snowglobe: '🔮', candycane: '🍬', toffeeapple: '🍎', lantern: '🏮', waffle: '🧇', teddy: '🧸', musicbox: '🎶', chestnuts: '🌰' };
 const BUYS = ['cocoa', 'gingerbread', 'snowglobe', 'candycane', 'toffeeapple', 'lantern', 'waffle', 'teddy', 'musicbox', 'chestnuts'];
 const fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const hex = c => parseInt(c.slice(1), 16);
@@ -66,7 +69,7 @@ export class Hunt {
     this.lastBeat = 0;
     this.bindNet();
     this.$ = game.$;
-    this.$('mk-hunt').classList.remove('hidden');
+    this.$('mk-hunt').classList.remove('hidden'); this.$('mk-bag').classList.remove('hidden');
     this.$('mk-help').innerHTML = '<b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> pick up / buy · <b>Tab</b> hide list · <b>Esc</b> pause';
   }
 
@@ -271,10 +274,16 @@ export class Hunt {
     return `<div class="hd">Scavenger Hunt <span>${left}</span></div><ul>${items}</ul>${goHome}${others}`;
   }
 
+  // the sidebar: your bag, one slot per thing on the list, lit up when it's yours
+  bag() {
+    const n = this.list.filter(t => t.got).length;
+    return `<div class="bag-hd">Your bag<br><b>${n}/${this.list.length}</b></div>` + this.list.map(t => `<div class="slot ${t.got ? 'got' : ''}" title="${t.name}"><span>${ICONS[t.kind] || '❔'}</span><small>${t.got ? t.name.replace(/^Buy an? /, '') : '?'}</small></div>`).join('');
+  }
+
   dispose() {
     const net = this.net;
     Object.assign(net.on, this.saved);
-    this.$('mk-hunt').classList.add('hidden');
+    this.$('mk-hunt').classList.add('hidden'); this.$('mk-bag').classList.add('hidden');
     this.$('mk-results').classList.add('hidden');
     this.$('mk-help').innerHTML = '<b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away · <b>M</b> music · <b>Esc</b> pause';
   }

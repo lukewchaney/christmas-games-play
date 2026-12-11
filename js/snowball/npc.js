@@ -153,13 +153,18 @@ export function updateNpc(game, f, dt) {
       game.selectSlot(f, 1);
       const dx = t.pos.x - f.pos.x, dz = t.pos.z - f.pos.z, d = Math.hypot(dx, dz) || 1;
       ai.wantYaw = yawTo(dx, dz);
-      if (d > 1.4) { wx = dx / d; wz = dz / d; }
+      if (d > 1.4) { const gl = game.world.nav ? game.world.nav(f.pos, t.pos) : t.pos; const gx = gl.x - f.pos.x, gz = gl.z - f.pos.z, gd = Math.hypot(gx, gz) || 1; wx = gx / gd; wz = gz / gd; if (gl.via) ai.wantYaw = yawTo(gx, gz); }
       if (d < CFG.icicleRange - 0.4 && f.swingT <= 0 && Math.abs(wrap(f.yaw - ai.wantYaw)) < 0.3) game.primary(f);
       break;
     }
     case 'gather': {
       if (f.busy) break;
-      if (t && ai.visible && ai.dist < 7) {           // too close: back off first
+      if (game.meleeOnly && !f.icicle && !game.world.onIce(f.pos.x, f.pos.z) && game.world.rinkInside) {   // Ice Rink: get onto the ice first
+        const ice = game.world.rinkInside(f.pos.x, f.pos.z), gl = game.world.nav(f.pos, ice);
+        const gx = gl.x - f.pos.x, gz = gl.z - f.pos.z, gd = Math.hypot(gx, gz) || 1;
+        wx = gx / gd; wz = gz / gd; break;
+      }
+      if (t && ai.visible && ai.dist < 7 && !game.meleeOnly) {           // too close: back off first
         const dx = f.pos.x - t.pos.x, dz = f.pos.z - t.pos.z, d = Math.hypot(dx, dz) || 1;
         wx = dx / d; wz = dz / d; ai.wantYaw = yawTo(wx, wz); break;
       }
@@ -175,6 +180,7 @@ export function updateNpc(game, f, dt) {
     case 'icicle': {
       const ic = ai.goal;
       if (!ic || !ic.available || f.icicle) { ai.mode = 'gather'; break; }
+      if (f.slot === 2) game.selectSlot(f, 1);
       const dx = ic.pos.x - f.pos.x, dz = ic.pos.z - f.pos.z, d = Math.hypot(dx, dz);
       const via = game.world.nav && game.world.nav(f.pos, ic.pos);
       if (via && via.via) { const vx = via.x - f.pos.x, vz = via.z - f.pos.z, vd = Math.hypot(vx, vz) || 1; wx = vx / vd; wz = vz / vd; ai.wantYaw = yawTo(vx, vz); break; }
@@ -209,7 +215,7 @@ export function updateNpc(game, f, dt) {
       let goal = t ? (ai.visible ? t.pos : ai.lastSeen || t.pos) : null;
       if (!goal) {
         if (!ai.wander || Math.hypot(ai.wander.x - f.pos.x, ai.wander.z - f.pos.z) < 2) {
-          const h = game.world.half * 0.8; ai.wander = { x: rand(-h, h), z: rand(-h, h) };
+          const h = game.world.half * 0.8; ai.wander = game.meleeOnly && game.world.rinkInside ? game.world.rinkInside(rand(-40, 40), rand(-20, 20)) : { x: rand(-h, h), z: rand(-h, h) };
         }
         goal = ai.wander;
       }

@@ -1,6 +1,6 @@
 // Skating on ice (all games): from a standstill you only pick up speed slowly, then it builds quickly up to a cap
 // that is faster than walking. Very little friction: you glide on when you let go, and turning carves wide.
-export const ICE = {
+export const ICE = {      // (ICE_DEF below)
   cap: 9.5,        // top skating speed (walking is 3.4-5.2)
   startAcc: 1.6,   // acceleration from a standstill (slow first push)
   maxAcc: 14,      // acceleration once you're moving (quick)
@@ -9,9 +9,12 @@ export const ICE = {
   carve: 3.5,      // sideways speed lost per second while steering
   glide: 0.7,      // friction when you let go
 };
+const ICE_DEF = ICE;
 
 // vel: {x, z} (changed in place). wishX/Z: wanted direction (length 0..1). capScale: 1 normal, <1 crouching/slow.
-export function skate(vel, wishX, wishZ, dt, capScale = 1) {
+// tune: optional numbers to use instead of ICE (the Christmas Market builds speed more gently)
+export function skate(vel, wishX, wishZ, dt, capScale = 1, tune = null) {
+  const ICE = tune ? { ...ICE_DEF, ...tune } : ICE_DEF;
   const cap = ICE.cap * capScale;
   const sp = Math.hypot(vel.x, vel.z), wl = Math.hypot(wishX, wishZ);
   if (wl < 0.05) {                                   // gliding

@@ -63,6 +63,9 @@ export function church(w) {
   wall(-hw, -hw + T, 0, NH, -ND, 0); wall(hw - T, hw, 0, NH, -ND, 0);
   wall(-hw, hw, 0, NH, -ND - T, -ND);
   wall(-hw, -dw, 0, NH, -T, 0); wall(dw, hw, 0, NH, -T, 0); wall(-dw, dw, dh, NH, -T, 0, stone, false);
+  // thick solid ground behind the outer walls: the stone walls are thin, and a squeeze into a corner could pop you outside
+  for (const [x0, x1, z0, z1] of [[-hw - 4, -hw + 0.05, -ND - T - 4, 0], [hw - 0.05, hw + 4, -ND - T - 4, 0], [-hw - 4, hw + 4, -ND - T - 4, -ND - T + 0.05]])
+    w.boxes.push({ min: new THREE.Vector3(x0, 0, Z0 + z0), max: new THREE.Vector3(x1, NH + 8, Z0 + z1), move: true });
   const rise = 6.5;
   for (const z of [-T / 2, -ND - T / 2]) g.add(at(new THREE.Mesh(gableGeo(W, rise, T), stone), 0, NH, z));
   const rg = new THREE.Group(); rg.position.z = -ND / 2 - T / 2; g.add(rg);
@@ -160,10 +163,15 @@ export function church(w) {
   const AZ = -ND + 2.0, AY = 0.44;
   g.add(at(new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, 1.0), stoneDark), 0, AY + 0.5, AZ));
   g.add(at(new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.04, 1.08), smat(0xffffff, { roughness: 0.9 })), 0, AY + 1.02, AZ));
-  g.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.02), smat(0xb51f22)), 0, AY + 0.55, AZ + 0.51));
-  g.add(at(new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.08, 0.02), gold), 0, AY + 0.95, AZ + 0.55));
-  g.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 0.03), gold), 0, AY + 0.55, AZ + 0.53));
-  g.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.03), gold), 0, AY + 0.6, AZ + 0.53));
+  const frontTex = canvasTex(96, 64, (c, cw, ch) => {     // red frontal: gold border and fringe, a gold Latin cross in the middle
+    c.fillStyle = '#a5181c'; c.fillRect(0, 0, cw, ch);
+    c.fillStyle = '#e0b440'; c.fillRect(0, 0, cw, 4); c.fillRect(0, 0, 4, ch - 6); c.fillRect(cw - 4, 0, 4, ch - 6); c.fillRect(0, ch - 10, cw, 3);
+    for (let x = 1; x < cw; x += 3) c.fillRect(x, ch - 7, 1, 7);
+    c.fillStyle = '#f2cc58'; c.fillRect(cw / 2 - 3, 12, 6, 38); c.fillRect(cw / 2 - 12, 22, 24, 6);
+    c.fillStyle = '#b8902c'; c.fillRect(cw / 2 + 1, 12, 2, 38); c.fillRect(cw / 2 - 12, 26, 24, 2);
+  });
+  g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.95), new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.9 })), 0, AY + 0.5, AZ + 0.515));
+  g.add(at(new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.08, 0.02), gold), 0, AY + 0.98, AZ + 0.55));
   w.boxes.push({ min: new THREE.Vector3(-1.3, 0, Z0 + AZ - 0.5), max: new THREE.Vector3(1.3, AY + 1.05, Z0 + AZ + 0.5), move: true });
   const crossMat = new THREE.MeshStandardMaterial({ color: 0xffd76a, metalness: 0.9, roughness: 0.22, emissive: 0x7a5410, emissiveIntensity: 0.7 });
   const cg = new THREE.Group(); cg.position.set(0, AY + 1.04, AZ); g.add(cg);
@@ -204,8 +212,8 @@ export function church(w) {
     for (const sd of [-1, 1]) {
       const x0 = sd * 1.1, x1 = sd * (hw - T - 0.35), cx = (x0 + x1) / 2, len = Math.abs(x1 - x0);
       g.add(at(new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.45), wood), cx, 0.46, z));
-      const back = at(new THREE.Mesh(new THREE.BoxGeometry(len, 0.55, 0.07), wood), cx, 0.8, z - 0.24); back.rotation.x = 0.1; g.add(back);
-      g.add(at(new THREE.Mesh(new THREE.BoxGeometry(len, 0.4, 0.05), wood), cx, 0.3, z + 0.2));
+      const back = at(new THREE.Mesh(new THREE.BoxGeometry(len, 0.55, 0.07), wood), cx, 0.8, z + 0.24); back.rotation.x = -0.1; g.add(back);   // you sit facing the altar (-z)
+      g.add(at(new THREE.Mesh(new THREE.BoxGeometry(len, 0.4, 0.05), wood), cx, 0.3, z - 0.2));
       for (const ex of [x0, x1]) g.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.0, 0.6), wood), ex, 0.5, z - 0.02));
       w.boxes.push({ min: new THREE.Vector3(Math.min(x0, x1), 0, Z0 + z - 0.3), max: new THREE.Vector3(Math.max(x0, x1), 1.0, Z0 + z + 0.25), move: true });
       if (row % 2 === 0) { g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 8), gold), x0, 1.04, z - 0.02)); candle(x0, z - 0.02, 1.08, 0.18, 0.035); }
@@ -294,12 +302,17 @@ export function nativity(w) {
     const hood = at(new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), smat(o.hood, { roughness: 0.9 })), 0, 0.02, 0.02); P.head.add(hood);
     if (o.crown) P.head.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.12, 8, 1, true), w.m.gold), 0, 0.2, 0));
     if (o.beard) P.head.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), smat(o.beard)), 0, -0.1, -0.08));
+    P.pom.visible = false; P.band.visible = false; P.tail.visible = false;     // a head cloth, not a bobble hat
     P.root.traverse(q => { q.castShadow = true; });
     return P;
   };
   const place = (P, x, z, faceX, faceZ, kneel = false) => {
-    P.root.position.set(x, kneel ? -0.35 : 0, z); P.root.rotation.y = Math.atan2(-(faceX - x), -(faceZ - z));
-    if (kneel) { P.legL.rotation.x = P.legR.rotation.x = -1.4; P.upper.rotation.x = 0.2; P.armL.rotation.x = P.armR.rotation.x = 1.0; P.armL.rotation.z = -0.35; P.armR.rotation.z = 0.35; }
+    P.root.position.set(x, kneel ? -0.38 : 0, z); P.root.rotation.y = Math.atan2(-(faceX - x), -(faceZ - z));
+    if (kneel) {               // knees on the straw, shins tucked back under the robe, hands together, looking down at the baby
+      P.legL.rotation.x = P.legR.rotation.x = 1.25; P.upper.rotation.x = 0.12;
+      P.armL.rotation.x = P.armR.rotation.x = 1.15; P.armL.rotation.z = -0.42; P.armR.rotation.z = 0.42;
+      P.head.rotation.x = 0.35;
+    }
     g.add(P.root); return P;
   };
   const mary = place(robe({ coat: 0x2f5fb0, hood: 0x3a70c8, skin: 0xe0b088 }), -0.95, 0.15, 0, 0.2, true);
@@ -329,11 +342,47 @@ export function nativity(w) {
   for (const sx of [-1, 1]) ox.add(at(new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.3, 5), smat(0xeee8d8)), sx * 0.22, 1.45, -1.0));
   const donkey = animal(2.4, -1.5, 1.1, [0.45, 0.5, 1.1], 0x8a8a8a, 0.6, 0.35);
   for (const sx of [-1, 1]) donkey.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.3, 0.08), smat(0x8a8a8a)), sx * 0.08, 1.55, -0.62));
-  for (let i = 0; i < 6; i++) animal(-5 + R() * 2.5, 2.5 + R() * 3, R() * 6, [0.45, 0.4, 0.7], 0xf2eee0, 0.28, 0.15);
+  const wool = smat(0xf2eee0, { roughness: 1 }), face = smat(0x2e2a28, { roughness: 1 });
+  const sheep = (x, z, ry, grazing) => {
+    const s = new THREE.Group(); s.position.set(x, 0, z); s.rotation.y = ry; g.add(s);
+    for (const [bx, by, bz, r] of [[0, 0.5, 0, 0.27], [0, 0.52, 0.22, 0.25], [0, 0.52, -0.2, 0.24], [0.12, 0.62, 0.02, 0.2], [-0.12, 0.62, 0.02, 0.2], [0, 0.66, -0.06, 0.2]]) s.add(at(new THREE.Mesh(new THREE.SphereGeometry(r, 9, 7), wool), bx, by, bz));
+    const hd = new THREE.Group(); hd.position.set(0, grazing ? 0.32 : 0.6, -0.42); hd.rotation.x = grazing ? 0.9 : 0.15; s.add(hd);
+    hd.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 0.26), face), 0, 0, -0.06));
+    hd.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), wool), 0, 0.1, 0.03));
+    for (const sx of [-1, 1]) { const ear = at(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.06), face), sx * 0.12, 0.04, 0.02); ear.rotation.z = sx * -0.4; hd.add(ear); }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) s.add(at(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.34, 0.07), face), sx * 0.13, 0.17, sz * 0.2));
+    s.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), wool), 0, 0.56, 0.42));
+    s.traverse(q => { q.castShadow = true; });
+  };
+  for (let i = 0; i < 6; i++) sheep(-5 + R() * 2.5, 2.5 + R() * 3, R() * 6, i % 2 === 0);
   // the star of Bethlehem high above, with a pale beam of light down to the stable
   const s = new THREE.Shape(); for (let i = 0; i < 16; i++) { const an = i / 16 * Math.PI * 2, r = i % 2 ? 0.5 : (i % 4 === 0 ? 2.4 : 1.1); s[i ? 'lineTo' : 'moveTo'](Math.sin(an) * r, Math.cos(an) * r); }
   const star = at(new THREE.Mesh(new THREE.ShapeGeometry(s), new THREE.MeshBasicMaterial({ color: 0xfff6d0, fog: false })), 0, 24, -10); g.add(star);
-  const beam = at(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 3.5, 22, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff3c0, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide })), 0, 13, -4); beam.rotation.x = 0.25; g.add(beam);
+  {                            // the beam starts at the star and spreads down onto the stable roof
+    const top = new THREE.Vector3(0, 24, -10), bot = new THREE.Vector3(0, 0.5, 0), v = top.clone().sub(bot), L = v.length();
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 3.5, L, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff3c0, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    beam.position.copy(bot).addScaledVector(v, 0.5); beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize()); g.add(beam);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: w.m.dot || null, color: 0xfff0b0, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    glow.position.copy(top); glow.scale.setScalar(7); g.add(glow);
+  }
+  // angels in the sky either side of the star: white robes, gold halos, feathered wings, some with trumpets
+  w.angels = [];
+  const robeW = new THREE.MeshBasicMaterial({ color: 0xf4f0e2, fog: false }), skinA = new THREE.MeshBasicMaterial({ color: 0xe8c09a, fog: false }), hair = new THREE.MeshBasicMaterial({ color: 0xe8c060, fog: false }), wingM = new THREE.MeshBasicMaterial({ color: 0xfffdf4, side: THREE.DoubleSide, fog: false });   // lit by the star: they glow softly
+  const wingShape = new THREE.Shape(); wingShape.moveTo(0, 0); wingShape.quadraticCurveTo(0.9, 0.5, 1.5, 1.4); wingShape.quadraticCurveTo(1.1, 0.5, 1.3, 0.3); wingShape.quadraticCurveTo(0.9, 0.1, 1.0, -0.4); wingShape.quadraticCurveTo(0.5, -0.1, 0, -0.3);
+  const wingGeo = new THREE.ShapeGeometry(wingShape);
+  for (const [ax, ay, az, ry, trumpet] of [[-7, 19, -9, 0.5, true], [7, 19, -9, -0.5, true], [-11, 15, -6, 0.8, false], [11, 15, -6, -0.8, false], [-4, 22.5, -11, 0.3, false], [4, 22.5, -11, -0.3, false]]) {
+    const A = new THREE.Group(); A.position.set(ax, ay, az); A.rotation.y = ry; g.add(A);
+    A.add(at(new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.7, 10), robeW), 0, -0.4, 0));
+    A.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), skinA), 0, 0.62, 0));
+    A.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.235, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hair), 0, 0.66, 0.03));
+    const halo = at(new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.03, 6, 18), new THREE.MeshBasicMaterial({ color: 0xffe27a, fog: false })), 0, 0.98, 0.05); halo.rotation.x = Math.PI / 2 - 0.3; A.add(halo);
+    for (const sd of [-1, 1]) { const arm = at(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.6, 0.12), robeW), sd * 0.28, 0.1, -0.15); arm.rotation.x = trumpet ? 1.3 : 0.9; arm.rotation.z = sd * (trumpet ? -0.25 : 0.4); A.add(arm); }
+    if (trumpet) { const tr = at(new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.12, 0.9, 10), w.m.gold), 0, 0.45, -0.55); tr.rotation.x = -1.2; A.add(tr); }
+    const wings = [];
+    for (const sd of [-1, 1]) { const wg = new THREE.Mesh(wingGeo, wingM); wg.position.set(sd * 0.1, 0.35, 0.18); wg.scale.set(sd, 1, 1); wg.userData.base = sd * 0.5; wg.rotation.y = wg.userData.base; A.add(wg); wings.push(wg); }
+    A.traverse(q => { q.userData.dynamic = true; });
+    w.angels.push({ g: A, y: ay, ph: ax, wings });
+  }
   w.nativityStar = star;
   // the door back to the church: a stone arch with a wooden door, a little way off
   const door = new THREE.Group(); door.position.set(0, 0, 12); g.add(door);

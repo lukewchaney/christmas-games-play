@@ -563,17 +563,30 @@ function brazier(w, x, z) {
   const g = new THREE.Group();
   const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.3, 0.45, 10), w.m.metal); bowl.position.y = 0.85; g.add(bowl);
   for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.9, 5), w.m.metal); leg.position.set(Math.cos(a) * 0.35, 0.42, Math.sin(a) * 0.35); leg.rotation.z = Math.cos(a) * 0.3; leg.rotation.x = -Math.sin(a) * 0.3; g.add(leg); }
-  const coals = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.06, 10), new THREE.MeshStandardMaterial({ color: 0xff5a1a, emissive: 0xff4a10, emissiveIntensity: 2 })); coals.position.y = 1.05; g.add(coals);
+  // a rim, a bed of glowing embers, crossed logs charred at the ends, then layered flames (red-orange outside, yellow, a white-hot core)
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.035, 6, 14), w.m.metal); rim.rotation.x = Math.PI / 2; rim.position.y = 1.07; g.add(rim);
+  const emberMat = new THREE.MeshStandardMaterial({ color: 0xff5a1a, emissive: 0xff3a08, emissiveIntensity: 2 });
+  const coals = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.06, 10), emberMat); coals.position.y = 1.05; coals.userData.dynamic = true; g.add(coals);
+  for (let i = 0; i < 14; i++) { const c = new THREE.Mesh(new THREE.DodecahedronGeometry(0.05 + R() * 0.04), R() < 0.5 ? emberMat : smat(0x2a1a14)); const a = R() * 6.28, d = R() * 0.42; c.position.set(Math.cos(a) * d, 1.1, Math.sin(a) * d); g.add(c); }
+  const logM = smat(0x4a2e1a, { roughness: 1 }), charM = smat(0x1a1210, { roughness: 1 });
+  for (let i = 0; i < 4; i++) {
+    const a = i / 4 * Math.PI + 0.3, lg = new THREE.Group(); lg.position.y = 1.16 + (i % 2) * 0.07; lg.rotation.y = a; g.add(lg);
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.85, 7), logM); log.rotation.z = Math.PI / 2; lg.add(log);
+    for (const sx of [-1, 1]) { const end = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.072, 0.1, 7), charM); end.rotation.z = Math.PI / 2; end.position.x = sx * 0.4; lg.add(end); }
+  }
   const flames = [];
-  for (let i = 0; i < 5; i++) {
-    const f = new THREE.Mesh(new THREE.ConeGeometry(0.14 + R() * 0.08, 0.5, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffb030 : 0xff6a1a }));
-    f.position.set((R() - 0.5) * 0.5, 1.3, (R() - 0.5) * 0.5); f.userData.dynamic = true; g.add(f); flames.push(f);
+  const fm = (c, add) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: add ? 0.8 : 0.92, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending, depthWrite: false });
+  const layers = [[7, 0.17, 0.62, 0.32, 0xe8501a, false], [6, 0.13, 0.5, 0.22, 0xff8a1a, false], [4, 0.09, 0.38, 0.12, 0xffd040, true], [2, 0.06, 0.26, 0.04, 0xfff2c0, true]];
+  for (const [n, r, h, spread, col, add] of layers) for (let i = 0; i < n; i++) {
+    const f = new THREE.Mesh(new THREE.ConeGeometry(r * (0.8 + R() * 0.4), h * (0.85 + R() * 0.3), 7), fm(col, add));
+    const a = R() * 6.28, d = R() * spread; f.position.set(Math.cos(a) * d, 1.2 + h * 0.45, Math.sin(a) * d);
+    f.userData = { dynamic: true, s: 1, x: f.position.x }; g.add(f); flames.push(f);
   }
   shadowAll(g, true, false); flames.forEach(f => f.castShadow = false);
   w.add(g, x, 0, z);
   const l = new THREE.PointLight(0xff8a3a, 14, 8, 1.7); l.position.set(x, 1.6, z); w.scene.add(l);
   w.cyl(x, z, 0.6, 0, 1.5);
-  w.fires.push({ x, z, flames, light: l });
+  w.fires.push({ x, z, flames, light: l, embers: coals });
 }
 
 function bench(w, x, z, rotY) {

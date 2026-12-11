@@ -21,6 +21,23 @@ const V = () => new THREE.Vector3();
 const TX = 0, TZ = -1.4, TH = 2.75, TRAD = 1.12, TBASE = 0.45;
 const TIERS = Array.from({ length: 5 }, (_, i) => ({ r: TRAD * (1 - i * 0.17), h: TH * 0.36, y0: TBASE + i * TH * 0.15 }));
 const TOP = TBASE + 4 * TH * 0.15 + TH * 0.36;
+// A string's clicked points, filled in so it wraps round the cone's surface (a straight line between two clicks cuts through the tree).
+function wrapString(pts, off = 0.035) {
+  if (pts.length < 2) return pts;
+  const out = [], cyl = p => ({ a: Math.atan2(p.z - TZ, p.x - TX), r: Math.hypot(p.x - TX, p.z - TZ), y: p.y });
+  for (let i = 0; i < pts.length - 1; i++) {
+    const A = cyl(pts[i]), B = cyl(pts[i + 1]);
+    let da = B.a - A.a; while (da > Math.PI) da -= Math.PI * 2; while (da < -Math.PI) da += Math.PI * 2;
+    const len = Math.hypot(da * (A.r + B.r) / 2, B.y - A.y, B.r - A.r), n = Math.max(1, Math.ceil(len / 0.08));
+    for (let k = 0; k < n; k++) {
+      const t = k / n, a = A.a + da * t, y = A.y + (B.y - A.y) * t;
+      const r = Math.max(A.r + (B.r - A.r) * t, treeRadius(y) + off);
+      out.push(new THREE.Vector3(TX + Math.cos(a) * r, y, TZ + Math.sin(a) * r));
+    }
+  }
+  out.push(pts[pts.length - 1].clone());
+  return out;
+}
 export function treeRadius(y) {
   let r = 0;
   for (const t of TIERS) if (y >= t.y0 && y <= t.y0 + t.h) r = Math.max(r, t.r * (1 - (y - t.y0) / t.h));
@@ -139,14 +156,43 @@ export class TreeGame {
     // fireplace on the west wall: stone chimney breast, a dark opening, logs, flames, a mantel with stockings and garland
     const stone = mat(0x8a8478, { roughness: 1 });
     const fx = -RX + 0.35, fz = 0.3;
-    add(new THREE.Mesh(new THREE.BoxGeometry(0.7, RH, 2.0), stone), fx, RH / 2, fz - 0.0).position.x = -RX + 0.35;
+    // chimney breast built round an open firebox (0.9 m wide, 0.8 m high, 0.5 m deep) so the fire shows
+    const OW = 0.9, OH = 0.8, BX = -RX + 0.7;
+    for (const s of [-1, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.7, RH, (2.0 - OW) / 2), stone), -RX + 0.35, RH / 2, fz + s * (OW / 2 + (2.0 - OW) / 4));
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.7, RH - OH, OW), stone), -RX + 0.35, OH + (RH - OH) / 2, fz);
+    const soot = mat(0x1a1210, { roughness: 1 });
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.06, OH, OW), soot), -RX + 0.2, OH / 2, fz);                                   // back
+    for (const s of [-1, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.5, OH, 0.04), soot), -RX + 0.45, OH / 2, fz + s * (OW / 2 - 0.02));
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.04, OW), soot), -RX + 0.45, OH - 0.02, fz);                                // smoke shelf
+    const arch = add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, OW + 0.16), mat(0x6e675c, { roughness: 1 })), BX + 0.02, OH + 0.04, fz); void arch;
     w.boxes.push({ min: new THREE.Vector3(-RX, 0, fz - 1.0), max: new THREE.Vector3(-RX + 0.72, RH, fz + 1.0), move: true });
-    const hole = add(new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.85), new THREE.MeshBasicMaterial({ color: 0x120a08 })), -RX + 0.705, 0.48, fz); hole.rotation.y = Math.PI / 2;
-    const hearth = add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 2.1), stone), -RX + 0.9, 0.04, fz);
-    void hearth;
-    for (let i = 0; i < 3; i++) { const lg = add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.7, 6), mat(0x5a3a1a)), -RX + 0.5 + i * 0.04, 0.12 + (i === 2 ? 0.1 : 0), fz + (i - 1) * 0.12); lg.rotation.x = Math.PI / 2; lg.rotation.z = (i - 1) * 0.2; }
+    const hearth = add(new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 2.1), stone), BX + 0.2, 0.04, fz); void hearth;
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, OW - 0.1), mat(0x2a1a12, { roughness: 1 })), -RX + 0.45, 0.095, fz);  // ash bed
+    // iron grate
+    const iron = mat(0x2a2a2e, { metalness: 0.6, roughness: 0.5 });
+    for (let i = 0; i < 5; i++) add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.025, 0.025), iron), -RX + 0.45, 0.16, fz - 0.24 + i * 0.12);
+    for (const s of [-1, 1]) { add(new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.22, 0.03), iron), BX - 0.08, 0.2, fz + s * 0.3); add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), mat(0xb08a3a, { metalness: 0.8, roughness: 0.3 })), BX - 0.08, 0.33, fz + s * 0.3); }
+    // logs: two along the grate and two crossed on top, bark with pale cut ends
+    const bark = mat(0x4a3018, { roughness: 1 }), cut = mat(0xc89a62, { roughness: 1 }), charred = mat(0x1a120c, { roughness: 1 });
+    const log = (x, y, z, len, r, ry, rz) => {
+      const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.set(0, ry, rz); this.scene.add(g);
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.05, len, 8), bark); b.rotation.x = Math.PI / 2; g.add(b);
+      for (const e of [-1, 1]) { const c = new THREE.Mesh(new THREE.CircleGeometry(r * 0.95, 8), e > 0 ? cut : charred); c.position.z = e * len / 2 + e * 0.001; if (e < 0) c.rotation.y = Math.PI; g.add(c); }
+    };
+    log(-RX + 0.38, 0.22, fz, 0.62, 0.06, 0, 0); log(-RX + 0.52, 0.22, fz, 0.6, 0.055, 0, 0);
+    log(-RX + 0.45, 0.32, fz - 0.1, 0.55, 0.05, 0.6, 0.15); log(-RX + 0.45, 0.32, fz + 0.1, 0.55, 0.05, -0.6, -0.15);
+    // glowing embers under and between the logs
+    this.embers = [];
+    for (let i = 0; i < 16; i++) { const e = add(new THREE.Mesh(new THREE.DodecahedronGeometry(0.02 + Math.random() * 0.02, 0), new THREE.MeshBasicMaterial({ color: [0xff4a10, 0xff7a20, 0xffb040][i % 3] })), -RX + 0.3 + Math.random() * 0.32, 0.12 + Math.random() * 0.05, fz + (Math.random() - 0.5) * 0.6); this.embers.push(e); }
+    // flames: tall outer licks, brighter cores, a white-hot heart (additive, so they glow)
     this.flames = [];
-    for (let i = 0; i < 6; i++) { const f = add(new THREE.Mesh(new THREE.ConeGeometry(0.08 + Math.random() * 0.05, 0.35, 6), new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffb030 : 0xff6a1a })), -RX + 0.52, 0.32, fz + (Math.random() - 0.5) * 0.5); this.flames.push(f); }
+    const fl = (c, op, add_) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthWrite: false, blending: add_ ? THREE.AdditiveBlending : THREE.NormalBlending });
+    const layers = [[0.09, 0.42, fl(0xff5a10, 0.85, false), 5], [0.065, 0.34, fl(0xff9a20, 0.8, true), 5], [0.045, 0.24, fl(0xffd060, 0.85, true), 4], [0.03, 0.15, fl(0xfff4c0, 0.9, true), 3]];
+    for (const [r, h, m, n] of layers) for (let i = 0; i < n; i++) {
+      const f = add(new THREE.Mesh(new THREE.ConeGeometry(r * (0.8 + Math.random() * 0.4), h, 7, 1, true), m), -RX + 0.45 + (Math.random() - 0.5) * 0.12, 0.3 + h / 2, fz + (i / Math.max(1, n - 1) - 0.5) * 0.48);
+      f.geometry.translate(0, 0, 0); f.userData.base = f.position.y; this.flames.push(f);
+    }
+    this.nFire = this.flames.length;
     const mantel = add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.1, 2.3), mat(0x5a3418)), -RX + 0.85, 1.2, fz);
     void mantel;
     for (let i = 0; i < 3; i++) {
@@ -392,6 +438,14 @@ export class TreeGame {
   }
   addDeco(data, quiet = false) {
     const obj = makeDeco(data.kind, data.seed); obj.position.set(data.x, data.y, data.z); obj.rotation.y = data.ry;
+    if (KINDS[data.kind] && KINDS[data.kind].type === 'hang') {
+      // the ornament hangs below where it was clicked, where the tree is wider: move it out until none of it is inside the branches
+      const bb = new THREE.Box3().setFromObject(makeDeco(data.kind, data.seed)), back = Math.max(0, -bb.min.z), side = Math.max(-bb.min.x, bb.max.x);
+      let need = 0;
+      for (let k = 0; k <= 6; k++) { const y = data.y + bb.min.y + (bb.max.y - bb.min.y) * k / 6; need = Math.max(need, Math.hypot(treeRadius(y) + back + 0.012, side * 0.5)); }
+      const dx = data.x - TX, dz = data.z - TZ, r0 = Math.hypot(dx, dz) || 1;
+      if (need > r0) obj.position.set(TX + dx / r0 * need, data.y, TZ + dz / r0 * need);
+    }
     obj.traverse(o => { if (o.isMesh) o.castShadow = true; });
     this.decoGroup.add(obj);
     const D = { ...data, obj }; this.decos.push(D);
@@ -404,7 +458,7 @@ export class TreeGame {
   }
   buildString(S) {
     if (S.obj) { this.decoGroup.remove(S.obj); this.twinkles = this.twinkles.filter(t => t !== S.obj.userData.bulbs); }
-    S.obj = makeString(S.kind, S.pts); this.decoGroup.add(S.obj);
+    S.obj = makeString(S.kind, wrapString(S.pts)); this.decoGroup.add(S.obj);
     if (S.obj.userData.bulbs) this.twinkles.push(S.obj.userData.bulbs);
   }
   removeString(S, quiet = false) {
@@ -476,7 +530,11 @@ export class TreeGame {
     const sp = Math.hypot(p.vel.x, p.vel.z); if (p.onGround) p.bob += dt * sp * 2.2;
     // fire, candles, twinkling lights, snow outside
     this.fireLight.intensity = 6 + Math.sin(this.time * 11) * 0.8 + Math.sin(this.time * 23.7) * 0.6;
-    this.flames.forEach((fl, i) => { fl.scale.y = (i < 6 ? 0.8 : 1.4) + 0.35 * Math.abs(Math.sin(this.time * (5 + i) + i)); });
+    this.flames.forEach((fl, i) => {
+      if (i < this.nFire) { const k = 0.75 + 0.45 * Math.abs(Math.sin(this.time * (6 + i * 0.7) + i * 1.3)) + 0.15 * Math.sin(this.time * 17 + i); fl.scale.set(1 + Math.sin(this.time * 9 + i) * 0.12, k, 1 + Math.cos(this.time * 8 + i) * 0.12); fl.position.y = fl.userData.base + (k - 1) * fl.geometry.parameters.height * 0.5; fl.rotation.y += 0.02; }
+      else fl.scale.y = 1.4 + 0.35 * Math.abs(Math.sin(this.time * (5 + i) + i));
+    });
+    if (this.embers) this.embers.forEach((e, i) => e.material.color.setHSL(0.03 + 0.04 * (0.5 + 0.5 * Math.sin(this.time * (2 + i % 5) + i)), 1, 0.5));
     if (Math.floor(this.time * 4) !== Math.floor((this.time - dt) * 4)) for (const t of this.twinkles) twinkleLights(t, this.time);
     const lit = this.strings.some(S => S.kind === 'lights' || S.kind === 'white');
     this.treeGlow.intensity = lit ? 2.5 + Math.sin(this.time * 2) * 0.3 : 0;

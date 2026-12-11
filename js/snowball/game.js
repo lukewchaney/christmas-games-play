@@ -11,7 +11,7 @@ import { TouchControls, isTouch } from '../shared/touch.js';
 import { initNpc, updateNpc, npcOnHit } from './npc.js';
 
 export const CFG = {
-  walk: 5.2, crouchWalk: 2.4, accel: 38, airAccel: 9, jumpV: 5.4, gravity: 14,
+  walk: 5.2, sprint: 8.0, crouchWalk: 2.4, accel: 38, airAccel: 9, jumpV: 5.4, gravity: 14,
   standH: 1.8, crouchH: 1.35, eyeStand: 1.62, eyeCrouch: 1.12, radius: 0.36, hitR: 0.4,
   throwSpeed: 21, ballR: 0.11, ballGravity: 9.8,
   reach: 3.6, buildReach: 5, maxSnow: 3,
@@ -250,7 +250,8 @@ export class SnowballGame {
     const o = this.opts, fighters = this.fighters = [];
     let id = 0, names = [...NAMES].sort(() => Math.random() - 0.5);
     const pick = arr => arr[Math.floor(Math.random() * arr.length)];
-    const player = this.player = new Fighter(this, { id: id++, name: 'You', team: o.mode === 'teams' ? 'A' : 'P0', isPlayer: true, color: o.mode === 'teams' ? TEAMS.A.css : '#ffe27a' });
+    const mine = o.myTeam === 'B' ? 'B' : 'A', other = mine === 'A' ? 'B' : 'A';
+    const player = this.player = new Fighter(this, { id: id++, name: 'You', team: o.mode === 'teams' ? mine : 'P0', isPlayer: true, color: o.mode === 'teams' ? TEAMS[mine].css : '#ffe27a' });
     fighters.push(player);
     const addNpc = (team, coat, color) => {
       const f = new Fighter(this, { id: id, name: names[id % names.length], team, coat, color, hat: pick(HATS), scarf: o.mode === 'teams' ? TEAMS[team].scarf : pick(SCARVES), skin: pick(SKIN_TONES) });
@@ -259,8 +260,8 @@ export class SnowballGame {
       fighters.push(f);
     };
     if (o.mode === 'teams') {
-      for (let i = 0; i < o.allies; i++) addNpc('A', TEAMS.A.coat, TEAMS.A.css);
-      for (let i = 0; i < o.enemies; i++) addNpc('B', TEAMS.B.coat, TEAMS.B.css);
+      for (let i = 0; i < o.allies; i++) addNpc(mine, TEAMS[mine].coat, TEAMS[mine].css);
+      for (let i = 0; i < o.enemies; i++) addNpc(other, TEAMS[other].coat, TEAMS[other].css);
     } else {
       for (let i = 0; i < o.bots; i++) { const c = FFA_COATS[(i + 1) % FFA_COATS.length]; addNpc('P' + (i + 1), c, css(c)); }
     }
@@ -283,7 +284,7 @@ export class SnowballGame {
     this.online = new SnowOnline(this, net);
     const pick = arr => arr[Math.floor(Math.random() * arr.length)];
     order.forEach((nid, i) => {
-      const me = nid === net.id, team = o.mode === 'teams' ? (i % 2 ? 'B' : 'A') : 'P' + i;
+      const me = nid === net.id, team = o.mode === 'teams' ? ((o.online.teams && o.online.teams[nid]) || (i % 2 ? 'B' : 'A')) : 'P' + i;
       const coat = o.mode === 'teams' ? TEAMS[team].coat : parseInt(PLAYER_COLORS[i % PLAYER_COLORS.length].slice(1), 16);
       const color = o.mode === 'teams' ? TEAMS[team].css : PLAYER_COLORS[i % PLAYER_COLORS.length];
       const f = new Fighter(this, { id: i, name: me ? 'You' : net.name(nid), team, coat, color, isPlayer: me, remote: !me, hat: pick(HATS), scarf: o.mode === 'teams' ? TEAMS[team].scarf : pick(SCARVES), skin: SKIN_TONES[nid % SKIN_TONES.length] });
@@ -291,7 +292,7 @@ export class SnowballGame {
       if (me) this.player = f;
       // the same spawn spots on every screen, spread out
       const list = o.mode === 'teams' ? this.world.spawns[team] : this.world.spawns.all;
-      const k = o.mode === 'teams' ? Math.floor(i / 2) : Math.floor(i * list.length / order.length);
+      const k = o.mode === 'teams' ? order.slice(0, i).filter(q => ((o.online.teams && o.online.teams[q]) || (order.indexOf(q) % 2 ? 'B' : 'A')) === team).length : Math.floor(i * list.length / order.length);
       const s = list[k % list.length];
       f.pos.set(s.x, 0, s.z); f.pos.y = this.world.floorAt(s.x, s.z, CFG.radius, this.world.groundY(s.x, s.z) + 0.38); f.yaw = s.yaw;
       if (f.net) f.net.to.copy(f.pos);
@@ -433,7 +434,7 @@ export class SnowballGame {
       if (f.icicle === 0 && f.isPlayer) this.hint('No icicle. Right-click one hanging from a roof or tree, then bonk someone with it.');
     } else {
       const plan = this.dugoutPlan(f);
-      if (plan && plan.wall) { if (this.online && f.isPlayer) this.online.sendUnwall(plan.wall); this.world.removeWall(plan.wall); this.particles.burst(this.tmpO.copy(plan.wall.mesh.position), 30, 4, 3); this.sound('scoop', f); return true; }
+      if (plan && plan.wall) { if (f.isPlayer) this.hint('Right-click to knock this snow fort down.'); return false; }
       if (!plan) { if (f.isPlayer) this.hint('Look at flat, snowy ground nearby to dig a snow fort.'); return false; }
       if (!plan.ok) { if (f.isPlayer) this.hint('No room for a snow fort there.'); return false; }
       this.startAction(f, 'build', CFG.buildTime, { group: this.world.addDugout(plan.segs, f) });
@@ -446,6 +447,16 @@ export class SnowballGame {
   secondary(f) {
     if (f.out || f.busy || this.state !== 'play') return false;
     const a = this.aimTarget(f);
+    if (f.slot === 2) {                   // shovel: knock down a snow fort that someone dug (the map's own walls stay)
+      if (a.wall) {
+        const wl = a.wall;
+        if (this.online && f.isPlayer) this.online.sendUnwall(wl);
+        this.world.removeWall(wl); this.particles.burst(this.tmpO.copy(wl.mesh.position), 30, 4, 3); this.sound('scoop', f);
+        return true;
+      }
+      if (f.isPlayer) this.hint('Right-click a snow fort that was dug with a shovel to knock it down.');
+      return false;
+    }
     if (a.icicle) {
       if (f.icicle > 0) { if (f.isPlayer) this.hint('You can only carry one icicle.'); return false; }
       this.startAction(f, 'icicle', CFG.icicleTime, a.icicle); return true;
@@ -572,13 +583,14 @@ export class SnowballGame {
 
   isEnemy(a, b) { return a !== b && a.team !== b.team; }
 
-  applyCold(t, amount, by, kind) {
+  applyCold(t, amount, by, kind, head = false) {
     if (t.out || this.state !== 'play') return;
     t.cold = Math.min(this.opts.maxCold, t.cold + amount);
     t.hitFlash = 1; t.lastHitBy = by;
     by.stats.hits++;
     if (by.isPlayer) { this.$('sb-hitmarker').classList.remove('show'); void this.$('sb-hitmarker').offsetWidth; this.$('sb-hitmarker').classList.add('show'); Sfx.play('hitmarker'); }
-    if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); if (this.online) this.online.sendHit(by, kind); }
+    if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); if (head) this.hint('Hit in the head! +2 cold'); if (this.online) this.online.sendHit(by, kind, head); }
+    if (head && by.isPlayer) this.hint('Headshot! +2 cold');
     if (t.ai) npcOnHit(this, t, by);
     if (t.cold >= this.opts.maxCold) this.knockOut(t, by, kind);
   }
@@ -651,6 +663,7 @@ export class SnowballGame {
       const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
       p.wish.set(fx * f + rx * s, 0, fz * f + rz * s);
       if (p.wish.lengthSq() > 1) p.wish.normalize();
+      p.sprint = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!(this.touch && this.touch.sprint)) && f > 0 && !p.crouch;
     } else p.wish.set(0, 0, 0);
 
     for (const f of this.fighters) {
@@ -694,7 +707,7 @@ export class SnowballGame {
     f.crouchT = clamp(f.crouchT + (f.crouch || f.action === 'gather' || f.action === 'chip' ? 1 : -1) * dt * 7, 0, 1);
 
     // horizontal movement
-    let speed = f.crouch ? CFG.crouchWalk : CFG.walk;
+    let speed = f.crouch ? CFG.crouchWalk : f.sprint ? CFG.sprint : CFG.walk;
     if (f.action === 'gather' || f.action === 'chip' || f.action === 'build') speed *= 0.25;
     if (!live) speed = 0;
     const tx = f.wish.x * speed, tz = f.wish.z * speed;
@@ -771,7 +784,8 @@ export class SnowballGame {
           const dx = f.pos.x - pr.pos.x, dz = f.pos.z - pr.pos.z;
           if (dx * dx + dz * dz > R * R || pr.pos.y < f.pos.y || pr.pos.y > f.pos.y + f.height + 0.05) continue;
           this.splat(pr);
-          if (this.isEnemy(pr.owner, f) && (!this.online || f === this.player)) this.applyCold(f, CFG.snowballCold, pr.owner, 'snowball');
+          const head = pr.pos.y > f.pos.y + f.height - 0.42;          // a snowball to the head: double the cold
+          if (this.isEnemy(pr.owner, f) && (!this.online || f === this.player)) this.applyCold(f, CFG.snowballCold * (head ? 2 : 1), pr.owner, 'snowball', head);
           break;
         }
         if (!pr.dead && (w.solidAt(pr.pos, 0.04) || pr.life <= 0)) this.splat(pr);
@@ -951,7 +965,7 @@ export class SnowballGame {
       else {
         const a = this.aimTarget(p);
         if (a.icicle) prompt = p.icicle ? 'You already have an icicle' : '<b>Right-click</b> grab icicle';
-        else if (p.slot === 2) prompt = a.wall ? '<b>Left-click</b> knock down snow fort' : this.ghost.visible ? (this.ghostOk ? '<b>Left-click</b> dig a snow fort · <b>Scroll</b> turn it' : "Can't dig here: find flat, open snow") : 'Look at the snowy ground to dig a snow fort';
+        else if (p.slot === 2) prompt = a.wall ? '<b>Right-click</b> knock down this snow fort' : this.ghost.visible ? (this.ghostOk ? '<b>Left-click</b> dig a snow fort · <b>Scroll</b> turn it' : "Can't dig here: find flat, open snow") : 'Look at the snowy ground to dig a snow fort';
         else if (a.ice && !p.icicle) prompt = '<b>Right-click</b> chip an icicle from the ice';
         else if (a.snow && p.snow < 3 && !this.meleeOnly) prompt = '<b>Right-click</b> make a snowball';
       }
@@ -1013,7 +1027,7 @@ export class SnowballGame {
     if (document.pointerLockElement) document.exitPointerLock();
     const p = this.player, el = this.$('sb-results');
     let title, won;
-    if (this.opts.mode === 'teams') { won = this.winner === 'A'; title = won ? 'Red Team wins! 🎄' : 'Green Team wins'; }
+    if (this.opts.mode === 'teams') { won = this.winner === p.team; title = `${TEAMS[this.winner].name} wins${won ? '! 🎄' : ''}`; }
     else { won = this.winner === p; title = won ? 'You win! 🎄' : `You placed ${ordinal(p.place || 2)}`; }
     Sfx.play(won ? 'win' : 'lose');
     const sub = won ? 'Warmest snowball thrower in town. Time for hot cocoa!' : 'Shake off the snow and try again.';

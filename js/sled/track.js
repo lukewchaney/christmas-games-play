@@ -7,6 +7,8 @@ import { makePineTree, makeSnowman, makeFairyLights, shadowAll } from '../shared
 
 export const SLOPE = 0.27;                 // drop per metre down the hill
 export const groundY = z => z * SLOPE;     // z is negative going down
+// the real ground, run-out included: 8 m past the finish (z = -L) the hill flattens out and rises very gently
+export const groundAt = (z, L) => z >= -L - 8 ? groundY(z) : groundY(-L - 8) - (z + L + 8) * 0.02;
 export const HALFW = 15;                   // track half-width
 
 export const TRACKS = [
@@ -126,7 +128,7 @@ export function buildTrack(scene, m, T) {
     // the bridge: planks on two beams, rope rails on posts
     const b = v.bridge, bg = new THREE.Group(); bg.position.set(b.x, 0, 0); scene.add(bg);
     const len = v.gap + 1.6, slope = Math.atan2(yT - yB, v.gap);
-    const deck = new THREE.Group(); deck.position.set(0, (yT + yB) / 2 - 0.05, mid); deck.rotation.x = slope; bg.add(deck);
+    const deck = new THREE.Group(); deck.position.set(0, (yT + yB) / 2 - 0.05, mid); deck.rotation.x = -slope;   // uphill end (+z) high, like the hill bg.add(deck);
     for (let i = 0; i < Math.ceil(len / 0.35); i++) { const pl = new THREE.Mesh(new THREE.BoxGeometry(b.w, 0.1, 0.3), woodM); pl.position.set(0, 0, -len / 2 + 0.17 + i * 0.35); pl.rotation.y = (R() - 0.5) * 0.04; deck.add(pl); }
     for (const sx of [-1, 1]) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, len), smat(0x5a3a22)); beam.position.set(sx * (b.w / 2 - 0.15), -0.2, 0); deck.add(beam);

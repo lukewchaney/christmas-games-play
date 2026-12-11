@@ -37,9 +37,13 @@ export class TouchControls {
       this.dirs = new Set(this.padTouches.values());
       this.move.f = (this.dirs.has('up') ? 1 : 0) - (this.dirs.has('down') ? 1 : 0);
       this.move.s = (this.dirs.has('right') ? 1 : 0) - (this.dirs.has('left') ? 1 : 0);
+      if (!this.dirs.has('up')) this.sprint = false;
+      pad.classList.toggle('sprinting', this.sprint);
       pad.querySelectorAll('.t-arrow').forEach(b => b.classList.toggle('on', this.dirs.has(b.dataset.d)));
     };
-    pad.addEventListener('touchstart', e => { e.preventDefault(); for (const t of e.changedTouches) { const d = arrowAt(t.clientX, t.clientY); if (d) this.padTouches.set(t.identifier, d); } refresh(); }, { passive: false });
+    // double-tap the forward arrow (and keep holding it) to sprint
+    this.sprint = false; let lastUp = 0;
+    pad.addEventListener('touchstart', e => { e.preventDefault(); for (const t of e.changedTouches) { const d = arrowAt(t.clientX, t.clientY); if (d) this.padTouches.set(t.identifier, d); if (d === 'up') { const now = performance.now(); if (now - lastUp < 330) this.sprint = true; lastUp = now; } } refresh(); }, { passive: false });
     pad.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) { if (!this.padTouches.has(t.identifier)) continue; const d = arrowAt(t.clientX, t.clientY); if (d) this.padTouches.set(t.identifier, d); } refresh(); }, { passive: false });
     const padEnd = e => { for (const t of e.changedTouches) this.padTouches.delete(t.identifier); refresh(); };
     pad.addEventListener('touchend', padEnd); pad.addEventListener('touchcancel', padEnd);

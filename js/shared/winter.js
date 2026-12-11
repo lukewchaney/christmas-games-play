@@ -331,5 +331,5 @@ export function makePerson({ coat = 0xc0392b, hat = 0xffffff, scarf = 0x2e8b57, 
   const hand = new THREE.Group(); hand.position.y = -0.58; armR.add(hand);
 
   shadowAll(root, true, false);
-  return { root, hips, upper, legL, legR, armL, armR, hand, head, mats: [mCoat, mHat, mScarf, mSkin, mPants] };
+  return { root, hips, upper, legL, legR, armL, armR, hand, head, beanie, band, pom, scarfRing, tail, mats: [mCoat, mHat, mScarf, mSkin, mPants] };
 }

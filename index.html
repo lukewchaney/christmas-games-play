@@ -73,9 +73,12 @@
           <button data-v="ffa">Free-for-all</button>
           <button data-v="teams">Teams</button>
         </div>
+        <div id="myteam-opts" class="row"><label>Your team</label>
+          <div class="seg-btns small" id="myteam-pick"><button data-v="A">Red</button><button data-v="B">Green</button></div>
+        </div>
         <div id="team-opts">
-          <div class="row"><label>Teammates <small>(NPCs on your Red team)</small></label><div class="stepper" data-k="allies" data-min="0" data-max="7"></div></div>
-          <div class="row"><label>Opponents <small>(Green team)</small></label><div class="stepper" data-k="enemies" data-min="1" data-max="8"></div></div>
+          <div class="row"><label>Teammates <small id="allies-label">(NPCs on your Red team)</small></label><div class="stepper" data-k="allies" data-min="0" data-max="7"></div></div>
+          <div class="row"><label>Opponents <small id="enemies-label">(Green team)</small></label><div class="stepper" data-k="enemies" data-min="1" data-max="8"></div></div>
         </div>
         <div id="ffa-opts">
           <div class="row"><label>Opponents <small>(NPCs)</small></label><div class="stepper" data-k="bots" data-min="1" data-max="11"></div></div>
@@ -94,10 +97,10 @@
         <div class="row"><label>Mouse speed</label><input type="range" id="sens" min="0.3" max="2.5" step="0.05"></div>
         <h3>How to play</h3>
         <ul class="howto">
-          <li><b>WASD</b> move · <b>Space</b> jump · <b>C</b> crouch</li>
+          <li><b>WASD</b> move · <b>Shift</b> sprint (phone: double-tap ▲ and hold) · <b>Space</b> jump · <b>C</b> crouch</li>
           <li><b>1</b> Snowball: right-click snow to make one (carry 3), left-click to throw. <b>+1 cold</b></li>
           <li><b>2</b> Icicle: right-click one on a roof or tree (or right-click ice to chip one out), left-click to swing it like a club: it shatters on a bonk. <b>+4 cold</b></li>
-          <li><b>3</b> Shovel: look at flat snow (green outline), scroll to turn it, left-click to dig a snow fort, crouch inside</li>
+          <li><b>3</b> Shovel: look at flat snow (green outline), scroll to turn it, left-click to dig a snow fort, crouch inside. Right-click a dug fort to knock it down.</li><li>A snowball to the <b>head</b> is <b>+2 cold</b>.</li>
           <li><b>Tab</b> scores · <b>M</b> music · <b>Esc</b> pause</li>
         </ul>
       </div>
@@ -196,6 +199,7 @@
     <div id="mk-toast"></div>
     <div id="mk-say"></div>
     <div id="mk-hunt" class="hidden"></div>
+    <div id="mk-bag" class="hidden"></div>
     <div id="mk-help"><b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away · <b>M</b> music · <b>Esc</b> pause</div>
   </div>
   <div id="mk-pause" class="overlay hidden">

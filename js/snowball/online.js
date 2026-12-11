@@ -81,6 +81,7 @@ export class SnowOnline {
       case 'hit': {                                       // f got hit by d.by (it was their screen that saw it)
         const by = this.byId.get(d.by); if (!by) break;
         f.cold = d.cold; f.hitFlash = 1; f.lastHitBy = by; by.stats.hits++;
+        if (by === g.player && d.head) g.hint('Headshot! +2 cold');
         if (by === g.player) { const hm = g.$('sb-hitmarker'); hm.classList.remove('show'); void hm.offsetWidth; hm.classList.add('show'); g.sound('hitmarker', g.player); }
         break;
       }
@@ -132,7 +133,7 @@ export class SnowOnline {
 
   // ---------- things the local player does ----------
   sendThrow(pr) { this.net.relay({ k: 'throw', p: [r2(pr.pos.x), r2(pr.pos.y), r2(pr.pos.z)], v: [r2(pr.vel.x), r2(pr.vel.y), r2(pr.vel.z)] }); }
-  sendHit(by, kind) { this.net.relay({ k: 'hit', by: this.netId(by), kind, cold: this.g.player.cold }); }
+  sendHit(by, kind, head) { this.net.relay({ k: 'hit', by: this.netId(by), kind, head: head ? 1 : 0, cold: this.g.player.cold }); }
   sendOut(by, kind) { this.net.relay({ k: 'out', by: this.netId(by), kind, lives: this.g.player.lives }); }
   sendBonk(t, cold) { this.net.relay({ k: 'bonk', t: this.netId(t), cold }); }
   sendSwing() { this.net.relay({ k: 'swing' }); }

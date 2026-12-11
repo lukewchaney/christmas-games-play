@@ -252,3 +252,16 @@ tr.me td { font-weight: 700; } tr.gone td { opacity: .5; }
 #mk-results td { padding: 4px 8px; color: var(--ink); text-align: left; }
 #mk-results tr.me td { font-weight: 700; background: #fff6f2; }
 .touch-on #mk-hunt { top: 8px; left: 8px; font-size: 12px; min-width: 170px; }
+
+/* Scavenger Hunt: your bag down the right side */
+#mk-bag { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); width: 92px; background: rgba(20, 16, 30, .62); border: 2px solid rgba(233, 196, 106, .6); border-radius: 12px; padding: 8px 6px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+#mk-bag .bag-hd { font-family: var(--serif); color: #ffe2a0; font-size: 14px; text-align: center; line-height: 1.2; }
+#mk-bag .slot { width: 76px; padding: 4px 2px; border-radius: 8px; background: rgba(255, 255, 255, .06); border: 1px dashed rgba(255, 255, 255, .25); text-align: center; }
+#mk-bag .slot span { font-size: 26px; display: block; filter: grayscale(1) brightness(.45); }
+#mk-bag .slot small { font-size: 10px; opacity: .7; display: block; line-height: 1.15; }
+#mk-bag .slot.got { background: rgba(255, 215, 120, .22); border: 1px solid #ffd56a; box-shadow: 0 0 10px rgba(255, 200, 90, .45); }
+#mk-bag .slot.got span { filter: none; }
+#mk-bag .slot.got small { opacity: 1; color: #fff3cf; }
+.touch-on #mk-bag { right: 6px; width: 70px; top: 40%; }
+.touch-on #mk-bag .slot { width: 58px; }
+.touch-on #mk-bag .slot span { font-size: 20px; }

@@ -67,7 +67,11 @@ function renderLobby() {
     b.onclick = () => { settings.map = k; save(); Sfx.play('click'); renderLobby(); };
     mp.appendChild(b);
   }
-  segs('mode-pick', 'mode'); segs('diff-pick', 'difficulty'); segs('pix-pick', 'pixelLines', Number); segs('vs-pick', 'vs');
+  if (settings.myTeam !== 'B') settings.myTeam = 'A';
+  segs('mode-pick', 'mode'); segs('diff-pick', 'difficulty'); segs('pix-pick', 'pixelLines', Number); segs('vs-pick', 'vs'); segs('myteam-pick', 'myTeam');
+  const tn = { A: 'Red', B: 'Green' }, other = settings.myTeam === 'A' ? 'B' : 'A';
+  $('myteam-opts').classList.toggle('hidden', settings.mode !== 'teams');
+  $('allies-label').textContent = `(NPCs on your ${tn[settings.myTeam]} team)`; $('enemies-label').textContent = `(${tn[other]} team)`;
   const online = settings.vs === 'online';
   $('team-opts').classList.toggle('hidden', online || settings.mode !== 'teams');
   $('ffa-opts').classList.toggle('hidden', online || settings.mode === 'teams');
@@ -92,7 +96,7 @@ $('sens').oninput = e => { settings.sensitivity = +e.target.value; save(); };
 $('lobby-back').onclick = () => { Sfx.play('click'); show('hub'); };
 $('lobby-start').onclick = () => {
   Sfx.play('click');
-  if (settings.vs === 'online') sbNet.go({ map: settings.map, mode: settings.mode, maxCold: settings.maxCold, lives: settings.lives });
+  if (settings.vs === 'online') sbNet.go({ map: settings.map, mode: settings.mode, maxCold: settings.maxCold, lives: settings.lives, teams: pickTeams() });
   else launch();
 };
 // ---------- Snowball Fight online (friends, no computer players) ----------
@@ -100,9 +104,21 @@ if (!settings.vs) settings.vs = 'cpu';
 if (!settings.server) settings.server = DEFAULT_SERVER;
 if (!settings.room) settings.room = 'christmas';
 const sbNet = new RoomNet('snowball');
+// online team choice: everyone tells the room which team they picked; the host sorts out the teams when it starts
+const sbPrefs = new Map(); let sbSent = '';
+sbNet.on.relay = (id, d) => { if (d.k === 'team' && (d.t === 'A' || d.t === 'B')) sbPrefs.set(id, d.t); };
+function pickTeams() {
+  const ids = [...sbNet.players.keys()].sort((a, b) => a - b), t = {};
+  for (const id of ids) { const pref = id === sbNet.id ? settings.myTeam : sbPrefs.get(id); if (pref) t[id] = pref; }
+  for (const id of ids) if (!t[id]) { const a = Object.values(t).filter(v => v === 'A').length, b = Object.values(t).filter(v => v === 'B').length; t[id] = a <= b ? 'A' : 'B'; }
+  const vals = Object.values(t);
+  if (ids.length > 1 && (vals.every(v => v === 'A') || vals.every(v => v === 'B'))) { const last = ids[ids.length - 1]; t[last] = t[last] === 'A' ? 'B' : 'A'; }   // never everyone on one side
+  return t;
+}
 function renderSbOnline() {
   if (!settings.name) settings.name = (JSON.parse(localStorage.getItem('mk_settings') || '{}').name) || 'Player';
   const on = sbNet.status === 'online', n = sbNet.players.size, online = settings.vs === 'online';
+  if (on) { const key = settings.myTeam + ':' + n; if (key !== sbSent) { sbSent = key; sbNet.relay({ k: 'team', t: settings.myTeam }); } } else sbSent = '';
   for (const [id, k] of [['sb-server', 'server'], ['sb-room', 'room'], ['sb-name', 'name']]) if (document.activeElement !== $(id)) $(id).value = settings[k];
   $('sb-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: sbNet.isHost ? 'Connected: you are the host (your map and rules are used)' : 'Connected: the host picks the map and starts', error: 'Could not connect' }[sbNet.status];
   $('sb-connect').textContent = on ? 'Leave room' : 'Connect';
@@ -126,7 +142,7 @@ sbNet.on.error = msg => { $('sb-net-status').textContent = msg; };
 sbNet.on.start = m => launchOnline(m);
 function launchOnline(m) {
   const o = m.opts || {};
-  startGame(() => new SnowballGame({ ...settings, map: MAPS[o.map] ? o.map : settings.map, mode: o.mode === 'teams' ? 'teams' : 'ffa', maxCold: +o.maxCold || settings.maxCold, lives: +o.lives || settings.lives, online: { net: sbNet, order: m.order || [] } }, () => {}), 0.1);
+  startGame(() => new SnowballGame({ ...settings, map: MAPS[o.map] ? o.map : settings.map, mode: o.mode === 'teams' ? 'teams' : 'ffa', maxCold: +o.maxCold || settings.maxCold, lives: +o.lives || settings.lives, online: { net: sbNet, order: m.order || [], teams: o.teams || null } }, () => {}), 0.1);
 }
 
 // Start a game: on a phone / tablet there's no mouse lock, the touch controls take over (shared/touch.js).

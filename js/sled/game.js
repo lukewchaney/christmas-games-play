@@ -8,7 +8,7 @@ import { makeMaterials, setupSky, Snowfall, makePerson, SKIN_TONES, twinkleLight
 import { Sfx, Music } from '../shared/audio.js';
 import { PixelPass } from '../shared/pixel.js';
 import { isTouch } from '../shared/touch.js';
-import { TRACKS, buildTrack, groundY, HALFW, inRavine, onRamp, SLOPE } from './track.js';
+import { TRACKS, buildTrack, groundAt, HALFW, inRavine, onRamp } from './track.js';
 
 export const SLED = { min: 4, max: 25, gravity: 5.4, friction: 0.45, drag: 0.0034, tuck: 1.8, brake: 8, turn: 1.7, bank: 0.6, rampRise: 1.3, jumpG: 14 };
 const HIT_R = { tree: 0.55, rock: 0.85, snowman: 0.55, cottage: 2.1 };
@@ -76,6 +76,7 @@ export class SledGame {
     if (this.sun) { const c = this.sun.shadow.camera; c.left = -40; c.right = 40; c.top = 40; c.bottom = -40; c.updateProjectionMatrix(); scene.add(this.sun.target); }
     const { lay, finishZ } = buildTrack(scene, this.mats, this.T);
     this.lay = lay; this.finishZ = finishZ;
+    this.gy = z => groundAt(z, -finishZ);
     this.lights = []; scene.traverse(o => { if (o.isInstancedMesh && o.userData.base) this.lights.push(o); });
     this.snow = new Snowfall(scene, this.mats, { count: 1500, size: 0.12, area: 60, height: 30 });
     // snow spray behind the sleds
@@ -90,7 +91,7 @@ export class SledGame {
     const M = makeSledder(this.mats, o.color, o.ghost);
     this.scene.add(M.root);
     const r = { x: o.x, z: 1.5, h: 0, vy: 0, heading: 0, speed: 0, state: 'go', crashT: 0, fallT: 0, onRamp: false, finish: null, model: M, steerVis: 0, ...o };
-    M.root.position.set(r.x, groundY(r.z), r.z);
+    M.root.position.set(r.x, this.gy(r.z), r.z);
     return r;
   }
   setupRacers() {
@@ -206,7 +207,16 @@ export class SledGame {
   // ---------- one sled ----------
   step(r, inp, dt) {
     const S = SLED, lay = this.lay;
-    if (r.state === 'done') { r.speed = Math.max(0, r.speed - 6 * dt); r.z -= r.speed * dt; r.h = 0; return; }
+    if (r.state === 'done') {                             // over the line: swing hard to one side and skid to a stop
+      if (r.turnDir === undefined) r.turnDir = -1;           // everyone pulls off to the same side, so they end up together
+      r.heading += (r.turnDir * 1.4 - r.heading) * Math.min(1, dt * 5);
+      r.speed = Math.max(0, r.speed - (5 + r.speed * 0.7) * dt);
+      r.x += Math.sin(r.heading) * r.speed * dt; r.z -= Math.cos(r.heading) * r.speed * dt; r.h = 0;
+      if (Math.abs(r.x) > HALFW - 1) { r.x = Math.sign(r.x) * (HALFW - 1); r.speed *= 1 - 3 * dt; }
+      if (r.speed > 3 && Math.random() < dt * 30) this.puff(r, 2, true);
+      if (r.speed < 0.25 && !r.off) this.getOff(r);
+      return;
+    }
     if (r.state === 'crash') {
       r.crashT -= dt; r.speed = Math.max(0, r.speed - 12 * dt); r.z -= r.speed * dt * 0.5;
       if (r.crashT <= 0) { r.state = 'go'; r.speed = S.min; r.heading = 0; r.grace = 0.8; }
@@ -225,11 +235,18 @@ export class SledGame {
       const turn = Math.max(0.75, S.turn - r.speed * 0.028);
       r.heading = clamp(r.heading + inp.steer * turn * dt, -1.15, 1.15);
       if (!inp.steer) r.heading *= 1 - dt * 0.35;            // the sled straightens out a little on its own
+      // drafting: tuck in close behind another sled and its slipstream builds your speed (and lets you pass the top speed)
+      let behind = false;
+      for (const o of this.racers) { if (o === r || o.ghost || (o.state !== 'go' && o.state !== 'air')) continue; const dz = r.z - o.z; if (dz > 1.2 && dz < 8 && Math.abs(o.x - r.x) < 1.1) { behind = true; break; } }
+      r.draftT = behind ? Math.min(3, (r.draftT || 0) + dt) : Math.max(0, (r.draftT || 0) - dt * 2);
+      if (r.isPlayer) { if (r.draftT > 0.6 && !r.draftShown) { r.draftShown = true; this.msg('Drafting!', 'Stay in their slipstream to build speed', 1.4); } if (r.draftT === 0) r.draftShown = false; }
       let a = S.gravity * Math.cos(r.heading) - S.friction - S.drag * r.speed * r.speed;
+      if (r.draftT > 0.6) a += 1.0 + r.draftT * 0.8;
       if (inp.tuck) a += S.tuck;
       if (inp.brake) a -= S.brake;
       a -= Math.abs(inp.steer) * r.speed * 0.05;               // carving costs a little speed
-      r.speed = clamp(r.speed + a * dt, inp.brake ? 0 : Math.min(r.speed, S.min), S.max);
+      const cap = S.max + Math.min(3, r.draftT || 0), ns = Math.max(r.speed + a * dt, inp.brake ? 0 : Math.min(r.speed, S.min));
+      r.speed = ns > cap ? Math.max(cap, Math.min(ns, r.speed - 3 * dt)) : ns;     // over the cap (a draft ended): ease back down
     } else r.speed = Math.max(0, r.speed - S.drag * r.speed * r.speed * dt);
     r.x += Math.sin(r.heading) * r.speed * dt; r.z -= Math.cos(r.heading) * r.speed * dt;
     // snow banks at the sides
@@ -263,6 +280,49 @@ export class SledGame {
       if (d < rr) { this.crash(r, o, dx / (d || 1)); break; }
     }
     if (r.z <= this.finishZ && !r.finish) { r.finish = this.raceT; r.state = 'done'; this.onFinish(r); }
+  }
+  // ---------- after the race: off the sleds, and shake hands ----------
+  getOff(r) {
+    const P = r.model.P;
+    if (r.ghost) return;
+    r.model.root.updateMatrixWorld(true);
+    this.scene.attach(P.root);
+    const side = r.turnDir || 1, perp = { x: Math.cos(r.heading), z: Math.sin(r.heading) };   // step off on the downhill side of the sled
+    const x = r.x + perp.x * 0.9 * side, z = r.z + perp.z * 0.9 * side;
+    P.root.position.set(x, this.gy(z), z); P.root.rotation.set(0, -r.heading, 0); P.root.scale.setScalar(0.95);
+    P.hips.position.y = 0.8; P.legL.rotation.x = P.legR.rotation.x = 0; P.armL.rotation.x = P.armR.rotation.x = 0; P.armL.rotation.z = P.armR.rotation.z = 0; P.upper.rotation.x = 0;
+    r.off = { P, x, z, yaw: -r.heading, state: 'stand', t: 0, partner: null, shook: false, animT: 0 };
+  }
+  updateOff(dt) {
+    const offs = this.racers.filter(r => r.off);
+    for (const r of offs) {
+      const o = r.off; o.t += dt;
+      if (o.state === 'stand' || o.state === 'done') {         // find someone to shake hands with
+        const wait = o.state === 'stand' ? 0.6 : 99;
+        if (o.t > wait && !o.partner) {
+          let q = offs.find(s => s !== r && !s.off.partner && s.off.state === 'stand' && s.off.t > 0.6);
+          if (!q && o.t > 3 && o.state === 'stand') q = offs.filter(s => s !== r && !s.off.partner && s.off.state === 'done').sort((a, b) => Math.hypot(a.off.x - o.x, a.off.z - o.z) - Math.hypot(b.off.x - o.x, b.off.z - o.z))[0];
+          if (q) { o.partner = q; q.off.partner = r; o.state = q.off.state = 'walk'; o.t = q.off.t = 0; }
+        }
+      }
+      const P = o.P;
+      if (o.state === 'walk') {
+        const q = o.partner.off, dx = q.x - o.x, dz = q.z - o.z, d = Math.hypot(dx, dz);
+        o.yaw = Math.atan2(-dx, -dz);
+        if (d > 0.95) { const st = Math.min(d - 0.85, 1.7 * dt); o.x += dx / d * st; o.z += dz / d * st; o.animT += dt * 7; }
+        else if (q.state === 'walk' || q.state === 'shake') { o.state = q.state = 'shake'; o.t = q.t = 0; }
+        const sw = d > 0.95 ? Math.sin(o.animT) * 0.5 : 0;
+        P.legL.rotation.x = sw; P.legR.rotation.x = -sw; P.armL.rotation.x = -sw * 0.7; P.armR.rotation.x = sw * 0.7;
+      } else if (o.state === 'shake') {
+        const q = o.partner.off; o.yaw = Math.atan2(-(q.x - o.x), -(q.z - o.z));
+        P.legL.rotation.x = P.legR.rotation.x = 0; P.armL.rotation.x = 0;
+        P.armR.rotation.x = 1.2 + Math.sin(o.t * 13) * 0.16; P.armR.rotation.z = 0.25;      // reach out and pump
+        if (o.t > 2.2) { o.state = 'done'; o.t = 0; o.shook = true; o.shookAt = this.time; o.partner = null; P.armR.rotation.set(0, 0, 0); }
+      } else if (o.state === 'done') {                       // happy: a little wave now and then
+        P.armR.rotation.x = Math.sin(o.t * 2) > 0.6 ? 2.8 : 0; P.armR.rotation.z = Math.sin(o.t * 2) > 0.6 ? Math.sin(o.t * 12) * 0.3 : 0;
+      }
+      P.root.position.set(o.x, this.gy(o.z), o.z); P.root.rotation.y += ((((o.yaw - P.root.rotation.y) + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 8);
+    }
   }
   crash(r, o, side) {
     const light = o.kind === 'snowman';
@@ -305,7 +365,7 @@ export class SledGame {
     }
     const going = this.state !== 'count';
     for (const r of this.racers) {
-      if (r.remote) { if (r.tx !== undefined) { const k = Math.min(1, dt * 10); r.x += (r.tx - r.x) * k; r.z += (r.tz - r.z) * k; r.h += (r.th - r.h) * k; r.heading = r.theading; } continue; }
+      if (r.remote) { if (r.tx !== undefined) { const k = Math.min(1, dt * 10); r.x += (r.tx - r.x) * k; r.z += (r.tz - r.z) * k; r.h += (r.th - r.h) * k; r.heading = r.theading; } if (r.state === 'done' && r.speed < 0.3 && !r.off) this.getOff(r); continue; }
       if (r.ghost) continue;
       if (!going) continue;
       const inp = r.isPlayer ? (r.state === 'done' ? { steer: 0, tuck: false, brake: true } : this.input()) : this.botInput(r, dt);
@@ -332,7 +392,8 @@ export class SledGame {
     }
     if (this.opts.net && this.opts.mode === 'online') this.opts.net.sendState(p.finish ? { ...p, state: 'done' } : p, performance.now());
     // the race is over for you: show the results a moment after you cross the line
-    if (p.finish && this.state !== 'done' && this.time - this.finishShownAt > 1.6) { this.state = 'done'; this.showResults(); }
+    this.updateOff(dt);
+    if (p.finish && this.state !== 'done' && ((p.off && p.off.shook && this.time - p.off.shookAt > 1.2) || (p.off && this.racers.filter(r => !r.ghost).length === 1 && p.off.t > 1.5) || this.time - this.finishShownAt > 8)) { this.state = 'done'; this.showResults(); }
     this.updateSpray(dt);
     if (Math.floor(this.time * 3) !== Math.floor((this.time - dt) * 3)) for (const l of this.lights) twinkleLights(l, this.time);
     // spray from moving sleds
@@ -343,7 +404,7 @@ export class SledGame {
     const S = this.spray;
     for (let k = 0; k < n; k++) {
       const i = S.i = (S.i + 1) % S.life.length, j = i * 3;
-      S.pos[j] = r.x + (Math.random() - 0.5) * 0.6; S.pos[j + 1] = groundY(r.z) + (r.h || 0) + 0.15; S.pos[j + 2] = r.z + (trail ? 0.6 : 0);
+      S.pos[j] = r.x + (Math.random() - 0.5) * 0.6; S.pos[j + 1] = this.gy(r.z) + (r.h || 0) + 0.15; S.pos[j + 2] = r.z + (trail ? 0.6 : 0);
       const sp = trail ? 1 : 3;
       S.vel[j] = (Math.random() - 0.5) * sp * 1.5; S.vel[j + 1] = Math.random() * sp * 1.2 + 0.5; S.vel[j + 2] = (Math.random() - 0.3) * sp;
       S.life[i] = 0.5 + Math.random() * 0.5;
@@ -363,13 +424,15 @@ export class SledGame {
   // ---------- drawing ----------
   render(dt) {
     for (const r of this.racers) {
-      const M = r.model, y = groundY(r.z);
+      const M = r.model, y = this.gy(r.z);
       M.root.position.set(r.x, y + r.h + (r.state === 'fall' ? 0 : 0), r.z);
       M.root.rotation.y = -r.heading;
       const inp = r.lastInp || { steer: 0 };
       r.steerVis += ((inp.steer || 0) - r.steerVis) * Math.min(1, dt * 6);
       M.root.rotation.z = -r.steerVis * 0.18;
-      M.root.rotation.x = r.state === 'air' ? Math.atan(SLOPE) - clamp(r.vy * 0.04, -0.3, 0.3) : Math.atan(SLOPE);
+      const drop = this.gy(r.z) - this.gy(r.z - 1);              // how far the ground drops over the next metre down the hill
+      M.root.rotation.x = -Math.atan(drop) + (r.state === 'air' ? clamp(r.vy * 0.04, -0.3, 0.3) : 0);
+      if (r.off) continue;                                // they're off the sled (updateOff moves them)
       if (r.state === 'crash') { M.root.rotation.z = (1.3 - r.crashT) * 9; M.P.root.position.y = -0.1 + Math.sin((1.3 - r.crashT) * 5) * 0.3; }
       else M.P.root.position.y = -0.1;
       M.P.upper.rotation.x = r.lastInp && r.lastInp.tuck ? 0.55 : r.lastInp && r.lastInp.brake ? -0.3 : 0.1;
@@ -377,7 +440,7 @@ export class SledGame {
     }
     if (this.ghost) this.ghost.model.root.visible = !this.ghost.done;
     // camera above and behind the player, looking down the hill
-    const p = this.player, cam = this.camera, py = groundY(p.z) + p.h;
+    const p = this.player, cam = this.camera, py = this.gy(p.z) + p.h;
     const want = new THREE.Vector3(p.x * 0.8, py + 9.5, p.z + 9);
     if (!this.camInit) { cam.position.copy(want); this.camInit = true; }
     cam.position.lerp(want, Math.min(1, dt * 4));

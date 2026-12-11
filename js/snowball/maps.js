@@ -935,6 +935,20 @@ function buildRink(w) {
   cabin(w, 0, RZ + 9, false);            // and the cocoa hut opposite
   snowman(w, -RX - 5, 12, 2.2); snowman(w, RX + 5, -12, -0.8); snowman(w, -26, -RZ - 6, 0.3);
   [[-40, -30], [40, -30], [-40, 30], [40, 30], [-24, -34], [24, 34], [-42, 0], [42, 0], [-30, 36], [30, -36], [0, -38], [0, 40]].forEach(([x, z], i) => w.tree(x, z, 5.5 + (i % 3), 2.1, 2));
+  // getting on and off the ice: through the gates in the boards (middle of each side and each end)
+  const gates = [{ x: 0, z: -RZ, nx: 0, nz: -1 }, { x: 0, z: RZ, nx: 0, nz: 1 }, { x: -RX, z: 0, nx: -1, nz: 0 }, { x: RX, z: 0, nx: 1, nz: 0 }];
+  const inRink = p => Math.abs(p.x) < RX && Math.abs(p.z) < RZ;
+  w.rinkInside = (x, z, m = 3) => ({ x: Math.max(-RX + m, Math.min(RX - m, x)), z: Math.max(-RZ + m, Math.min(RZ - m, z)) });
+  w.nav = (p, goal) => {
+    const a = inRink(p), b = inRink(goal);
+    if (a === b) return goal;
+    let best = null, bd = Infinity;
+    for (const g of gates) { const d = Math.hypot(g.x - p.x, g.z - p.z) + Math.hypot(g.x - goal.x, g.z - goal.z); if (d < bd) { bd = d; best = g; } }
+    const s = a ? -1 : 1;                                   // -1: we're on the ice, going out
+    const along = (p.x - best.x) * best.nx + (p.z - best.z) * best.nz, lat = best.nx ? Math.abs(p.z - best.z) : Math.abs(p.x - best.x);
+    if (lat < 1.5 && along * s > -0.5 && along * s < 2.6) return { x: best.x - best.nx * 2.5 * s, z: best.z - best.nz * 2.5 * s, via: true };   // in the gate: through it
+    return { x: best.x + best.nx * 1.8 * s, z: best.z + best.nz * 1.8 * s, via: true };                                                          // to the gate mouth on our side
+  };
   spawnsLine(w.spawns.A, -40, 0, 0, 2.6, 8, faceTo(-40, 0));
   spawnsLine(w.spawns.B, 40, 0, 0, 2.6, 8, faceTo(40, 0));
   for (const [x, z] of [...ring(12, 38, 0, 0, 0.25), [-16, 0], [16, 0], [0, -12], [0, 12]]) w.spawns.all.push({ x, z, yaw: faceTo(x, z) });

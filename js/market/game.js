@@ -14,6 +14,7 @@ import { skate } from '../shared/ice.js';
 import { TouchControls, isTouch } from '../shared/touch.js';
 import { Hunt } from './hunt.js';
 
+const ICE_MARKET = { startAcc: 0.8, maxAcc: 5, rampSpeed: 4 };
 const CFG = { walk: 3.4, run: 6.0, accel: 30, airAccel: 8, jumpV: 5.0, gravity: 14, eye: 1.62, radius: 0.34, reach: 3.2 };
 const COATS = [0xc0392b, 0x23804c, 0x2f6fd0, 0x8e44ad, 0xe67e22, 0x16a085, 0xd4ac0d, 0x6d7b8d, 0xc2185b, 0x795548, 0x34495e, 0x9b2d2d, 0x2c3e50, 0xa0522d];
 const HATS = [0xffffff, 0xc0392b, 0x2e8b57, 0xf2c14e, 0x2f6fd0, 0xe8e8e8, 0x8e44ad];
@@ -76,7 +77,7 @@ export class MarketGame {
     this.world = new World(scene, this.mats);
     const { stalls } = buildMarket(this.world);
     this.stalls = stalls;
-    this.snowfall = new Snowfall(scene, this.mats, { count: 2200, size: 0.1, area: 60, height: 26 });
+    this.snowfall = new Snowfall(scene, this.mats, { count: 2600, size: 0.045, area: 60, height: 26 });
     // your lantern lights the snow round you when you carry one
     this.lanternLight = new THREE.PointLight(0xff9a4a, 0, 7, 1.6); scene.add(this.lanternLight);
     // sparks rising from the braziers
@@ -403,7 +404,8 @@ export class MarketGame {
     for (const o of w.spin) o.obj.rotation.y += o.speed * dt;
     for (const f of w.fires) {
       f.light.intensity = 14 + Math.sin(this.time * 11 + f.x) * 2 + Math.sin(this.time * 23.7) * 1.5;
-      f.flames.forEach((fl, i) => { fl.scale.y = 0.8 + 0.35 * Math.abs(Math.sin(this.time * (5 + i) + i)); fl.rotation.y += dt * 2; });
+      f.flames.forEach((fl, i) => { const u = fl.userData; const k = Math.abs(Math.sin(this.time * (5 + i * 0.7) + i)) * 0.5 + Math.abs(Math.sin(this.time * (11 + i) + i * 2)) * 0.25; fl.scale.set(u.s * (1 - k * 0.25), u.s * (0.75 + k), u.s * (1 - k * 0.25)); fl.position.x = u.x + Math.sin(this.time * 3 + i) * 0.03; fl.rotation.y += dt * (1.5 + i * 0.2); });
+      if (f.embers) f.embers.material.emissiveIntensity = 2 + Math.sin(this.time * 7 + f.x) * 0.6;
       if (Math.random() < dt * 9) this.spark(f.x, f.z);
     }
     this.updateSparks(dt);
@@ -421,7 +423,7 @@ export class MarketGame {
       const wish = this.tmpD.set(fx * f + rx * s, 0, fz * f + rz * s); if (wish.lengthSq() > 1) wish.normalize();
       const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? CFG.run : CFG.walk;
       p.skating = p.onGround && w.onIce(p.pos.x, p.pos.z);
-      if (p.skating) skate(p.vel, wish.x, wish.z, dt);           // glide on the rink
+      if (p.skating) skate(p.vel, wish.x, wish.z, dt, 1, ICE_MARKET);   // glide on the rink (a slow, gentle build-up)
       else {
         const acc = (p.onGround ? CFG.accel : CFG.airAccel) * dt;
         const dvx = wish.x * speed - p.vel.x, dvz = wish.z * speed - p.vel.z, dl = Math.hypot(dvx, dvz);
@@ -472,6 +474,8 @@ export class MarketGame {
     const kIn = this.inChurch, sc = this.scene.userData;
     sc.moon.intensity = 0.9 * (1 - kIn * 0.85); sc.hemi.intensity = 0.9 * (1 - kIn * 0.6);
     w.churchLights.forEach((l, i) => { l.intensity = kIn * (i < 2 ? 26 : 12) * (1 + Math.sin(this.time * 9 + i) * 0.04); });
+    this.snowfall.points.visible = kIn < 0.5;      // a roof over your head: no snow inside
+    if (w.angels) for (const a of w.angels) { a.g.position.y = a.y + Math.sin(this.time * 0.9 + a.ph) * 0.35; for (const wg of a.wings) wg.rotation.y = wg.userData.base + Math.sin(this.time * 2.2 + a.ph) * 0.18 * Math.sign(wg.userData.base); }
     if (kIn > 0) w.churchFlames.forEach((f, i) => { f.scale.y = 1.6 + Math.sin(this.time * 13 + i * 1.7) * 0.35; });
     if (w.altarCross) w.altarCross.mat.emissiveIntensity = this.aim && this.aim.kind === 'cross' ? 1.4 + Math.sin(this.time * 4) * 0.3 : 0.7;
     if (this.fadeT > 0) {
@@ -653,7 +657,7 @@ export class MarketGame {
     let prompt = a ? (a.kind === 'cross' ? `<span class="cross-q">${a.text}</span><br><span class="sub"><b>Click</b> or <b>E</b></span>` : `<b>E</b> ${a.text}`) : '';
     if (this.held && !(a && a.kind === 'seat')) prompt += `${prompt ? '<br>' : ''}<span class="sub"><b>Click</b> ${this.held.info.verb.toLowerCase()} · <b>Q</b> put away</span>`;
     this.set('mk-prompt', prompt);
-    if (this.hunt) this.set('mk-hunt', this.hunt.hud());
+    if (this.hunt) { this.set('mk-hunt', this.hunt.hud()); this.set('mk-bag', this.hunt.bag()); }
   }
 
   dispose() {
