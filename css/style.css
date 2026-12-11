@@ -156,3 +156,84 @@ tr.me td { font-weight: 700; } tr.gone td { opacity: .5; }
 #sb-results .table { margin-top: 12px; max-height: 50vh; overflow-y: auto; }
 #sb-results th, #sb-results td { color: var(--ink); text-shadow: none; }
 #sb-results td[style] { text-shadow: 0 0 1px rgba(0, 0, 0, .6); }
+
+/* Christmas Market: the cross prompt + the white fade to the nativity */
+#mk-prompt .cross-q { font-family: Georgia, serif; font-size: 26px; color: #ffe9a0; text-shadow: 0 0 12px rgba(255, 220, 120, .8), 0 2px 3px #000; letter-spacing: .5px; }
+#mk-fade { position: absolute; inset: 0; background: #fffaf0; opacity: 0; pointer-events: none; z-index: 30; }
+
+/* ---------- touch controls (phones / tablets) ---------- */
+.touch-ui { position: absolute; inset: 0; pointer-events: none; z-index: 20; user-select: none; -webkit-user-select: none; }
+.touch-ui button { pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; border: 2px solid rgba(255,255,255,.55); background: rgba(20,24,40,.38); color: #fff; font-size: 22px; border-radius: 12px; }
+.touch-ui button.on { background: rgba(255,255,255,.45); }
+.t-pad { position: absolute; left: 18px; bottom: 18px; width: 186px; height: 186px; pointer-events: auto; touch-action: none; }
+.t-pad button { position: absolute; width: 62px; height: 62px; }
+.t-up { left: 62px; top: 0; } .t-down { left: 62px; bottom: 0; } .t-left { left: 0; top: 62px; } .t-right { right: 0; top: 62px; }
+.t-mid { left: 62px; top: 62px; border-radius: 50% !important; font-size: 20px !important; background: rgba(60,80,120,.45) !important; }
+.t-acts { position: absolute; right: 18px; bottom: 26px; display: flex; gap: 14px; align-items: flex-end; }
+.t-btn { width: 92px; height: 92px; border-radius: 50% !important; font-size: 14px !important; font-weight: 700; line-height: 1.15; padding: 6px; }
+.t-sec { margin-bottom: 70px; }
+.t-small { width: auto !important; height: 46px !important; border-radius: 10px !important; padding: 0 14px !important; font-size: 14px !important; }
+.t-extra { position: absolute; right: 18px; top: 70px; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; }
+.t-pause { position: absolute; right: 16px; top: 14px; width: 48px; height: 44px; font-size: 16px !important; }
+.t-cross { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; pointer-events: none;
+  background: linear-gradient(#fff,#fff) center/2px 100% no-repeat, linear-gradient(#fff,#fff) center/100% 2px no-repeat; opacity: .85; filter: drop-shadow(0 0 1px #000); }
+
+/* ---------- Christmas Tree (Cosy Cottage) ---------- */
+#tr-hud { position: absolute; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 2px #000; }
+#tr-dot { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 0 2px #000; }
+#tr-prompt { position: absolute; top: 57%; left: 0; right: 0; text-align: center; font-size: 17px; line-height: 1.7; }
+#tr-prompt b, #tr-held span, #tr-help b { background: rgba(255,255,255,.9); color: #2a1a10; padding: 1px 7px; border-radius: 5px; text-shadow: none; font-size: 14px; }
+#tr-toast { position: absolute; top: 20%; left: 0; right: 0; text-align: center; opacity: 0; transition: opacity .4s, transform .4s; transform: scale(.94); }
+#tr-toast.show { opacity: 1; transform: scale(1); }
+#tr-toast .big { font-family: var(--serif); font-size: 38px; color: #fff3dc; text-shadow: 0 0 16px rgba(255,190,110,.7), 0 2px 0 #7a1f17; }
+#tr-toast .small { font-size: 17px; margin-top: 6px; }
+#tr-held { position: absolute; left: 16px; top: 14px; font-size: 16px; background: rgba(30,18,12,.55); padding: 6px 12px; border-radius: 10px; }
+#tr-held:empty, #tr-count:empty { display: none; }
+#tr-held span { margin-left: 8px; font-size: 12px; }
+#tr-count { position: absolute; right: 16px; top: 14px; font-size: 14px; opacity: .8; }
+.touch-on #tr-count { right: 80px; }
+#tr-help { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; font-size: 13px; opacity: .75; }
+#tr-help b { font-size: 12px; padding: 0 5px; }
+#tr-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+#tr-flash.go { animation: trflash .5s ease-out; }
+@keyframes trflash { 0% { opacity: .9; } 100% { opacity: 0; } }
+.touch-on #tr-help, .touch-on #mk-help, .touch-on #mk-dot, .touch-on #tr-dot { display: none; }
+
+/* ===== Sled Race ===== */
+.card .badge.best { top: auto; bottom: 12px; right: 12px; background: #2e6b3a; color: #fff; }
+.badge.best:empty { display: none; }
+.small { font-size: 13px; }
+#sl-lobby input[type=text] { padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(0,0,0,.25); font-size: 14px; width: 190px; }
+#sl-players { margin-top: 6px; }
+#sl-hud { position: absolute; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 2px 3px rgba(0,0,0,.6); font-family: var(--sans, sans-serif); }
+#sl-top { position: absolute; top: 12px; left: 16px; font-size: 15px; display: flex; flex-direction: column; gap: 2px; }
+#sl-track { font-family: var(--serif); font-size: 22px; }
+#sl-best { opacity: .85; }
+#sl-time { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#sl-pos { position: absolute; top: 12px; right: 56px; font-size: 40px; font-weight: 700; }
+#sl-pos small, #sl-speed small { font-size: 50%; opacity: .8; }
+#sl-speed { position: absolute; bottom: 18px; right: 22px; font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#sl-count { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); font-size: 110px; font-family: var(--serif); color: #ffe7a0; }
+#sl-msg { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity .3s; }
+#sl-msg.show { opacity: 1; }
+#sl-msg .big { font-family: var(--serif); font-size: 36px; } #sl-msg .small { font-size: 16px; }
+#sl-progress { position: absolute; right: 22px; top: 80px; bottom: 80px; width: 8px; border-radius: 4px; background: rgba(255,255,255,.35); }
+#sl-progress i { position: absolute; left: 50%; width: 12px; height: 12px; border-radius: 50%; transform: translate(-50%, -50%); border: 1px solid rgba(0,0,0,.4); }
+#sl-progress-dot { background: #fff; width: 16px !important; height: 16px !important; border: 2px solid #c0392b !important; z-index: 2; }
+#sl-help { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: .8; }
+#sl-results table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+#sl-results td { padding: 4px 8px; color: var(--ink); text-align: left; }
+#sl-results tr.me td { font-weight: 700; background: #fff6f2; }
+#sl-results .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.sled-touch .sl-t { position: absolute; bottom: 26px; width: 84px; height: 84px; border-radius: 50%; border: 2px solid rgba(255,255,255,.6); background: rgba(20,30,50,.35); color: #fff; font-size: 26px; pointer-events: auto; }
+.sled-touch .sl-t.on { background: rgba(255,255,255,.35); }
+.sled-touch .sl-l { left: 22px; } .sled-touch .sl-r { left: 120px; }
+.sled-touch .sl-tuck { right: 22px; bottom: 124px; font-size: 15px; } .sled-touch .sl-brake { right: 22px; font-size: 15px; }
+.touch-on #sl-help { display: none; }
+/* touch screens: move HUD pieces out from under the touch buttons */
+.touch-on #sb-cold { left: 12px; top: 12px; bottom: auto; width: min(260px, 34vw); padding: 6px 10px; }
+.touch-on #sb-inv { bottom: auto; top: 10px; left: 50%; right: auto; transform: translateX(-50%) scale(.75); transform-origin: top center; }
+.touch-on #sb-top { top: 74px; }
+.touch-on #sl-speed { right: auto; left: 50%; transform: translateX(-50%); bottom: 14px; }
+.touch-on #sl-pos { right: 80px; }
+.touch-on #sl-progress { right: 116px; top: 90px; bottom: 120px; }

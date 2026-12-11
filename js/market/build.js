@@ -5,14 +5,15 @@
 //   - a carousel, Santa's sleigh, carol singers, braziers, benches, lamp posts, strings of fairy lights
 import * as THREE from 'three';
 import { makePineTree, makeLampPost, makeSnowman, shadowAll } from '../shared/winter.js';
+import { church, nativity, rink, cottage, sledSign } from './places.js';
 
-export const HALF = 33;            // walkable square: -HALF..HALF
+export const HALF = 46;            // walkable square: -HALF..HALF
 const R = Math.random;
 const pick = a => a[Math.floor(R() * a.length)];
 
 // Shared materials: the same colour + settings gives the same material, so the static merge below can join meshes.
 const matCache = new Map();
-function smat(c, o = {}) {
+export function smat(c, o = {}) {
   const k = c + JSON.stringify(o);
   if (!matCache.has(k)) matCache.set(k, new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, ...o }));
   return matCache.get(k);
@@ -61,7 +62,7 @@ function mergeStatic(scene) {
 }
 
 // ---------- canvas textures ----------
-function canvasTex(w, h, draw, { repeat = null, nearest = true } = {}) {
+export function canvasTex(w, h, draw, { repeat = null, nearest = true } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
@@ -81,7 +82,7 @@ function cobbleTex() {
       g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect((x + 3) % w, y + 3, 6, 2);
     }
     for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(245,248,255,${0.55 + R() * 0.45})`; g.fillRect(R() * w, R() * h, 1 + R() * 4, 1 + R() * 2); }   // a dusting of snow
-  }, { repeat: [150, 150] });
+  }, { repeat: [188, 188] });
 }
 function plankTex(base = [122, 78, 44], vertical = true) {
   return canvasTex(64, 64, (g, w, h) => {
@@ -96,7 +97,7 @@ function plankTex(base = [122, 78, 44], vertical = true) {
   }, { repeat: [1, 1] });
 }
 // Sign board: gold letters on a dark board with a little holly sprig.
-function signTex(text, bg) {
+export function signTex(text, bg) {
   return canvasTex(256, 64, (g, w, h) => {
     g.fillStyle = bg; g.fillRect(0, 0, w, h);
     g.strokeStyle = '#e9c46a'; g.lineWidth = 4; g.strokeRect(4, 4, w - 8, h - 8);
@@ -136,12 +137,12 @@ function stripeTex(a, b, n = 12) {
 
 // ---------- geometry helpers ----------
 // Triangle (gable) of width w, height h, extruded depth d along z, base at y=0, centred.
-function gableGeo(w, h, d) {
+export function gableGeo(w, h, d) {
   const s = new THREE.Shape(); s.moveTo(-w / 2, 0); s.lineTo(w / 2, 0); s.lineTo(0, h); s.closePath();
   const g = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false }); g.translate(0, 0, -d / 2); return g;
 }
 // A pitched roof: two slabs meeting at a ridge along z (eave height y0, ridge y0+rise, half-width hw incl. overhang).
-function roof(group, hw, rise, len, y0, mat, snowMat, thick = 0.12) {
+export function roof(group, hw, rise, len, y0, mat, snowMat, thick = 0.12) {
   const L = Math.hypot(hw, rise), a = Math.atan2(rise, hw);
   for (const s of [-1, 1]) {
     const slab = new THREE.Mesh(new THREE.BoxGeometry(L, thick, len), mat);
@@ -170,6 +171,17 @@ export const STALLS = [
   { name: 'Nutcrackers', kind: 'nutcracker', item: null, sign: '#7a1f17', say: 'Each one is painted by hand.' },
   { name: 'Christmas Cookies', kind: 'cookies', item: null, sign: '#2e5d3a', say: 'Stars, bells and little trees. Try one!' },
   { name: 'Cheese & Bread', kind: 'cheese', item: null, sign: '#5a4a1a', say: 'Mountain cheese and fresh rye bread.' },
+  // the outer rows (west and east)
+  { name: 'Waffles', kind: 'waffle', item: 'waffle', sign: '#7a4a1a', say: 'Fresh waffles dipped in chocolate.' },
+  { name: 'Bratwurst', kind: 'wurst', item: 'bratwurst', sign: '#5a1f12', say: 'Grilled bratwurst with mustard, in a warm bun.' },
+  { name: 'Candy Floss', kind: 'floss', item: 'cottoncandy', sign: '#a0407a', say: 'Pink and fluffy, spun right here.' },
+  { name: 'Sleigh Bells', kind: 'bells', item: 'bell', sign: '#7a1f17', say: 'Give them a ring. Jingle all the way!' },
+  { name: 'Music Boxes', kind: 'musicbox', item: 'musicbox', sign: '#3a2a5a', say: 'Wind it up and the little dancer twirls.' },
+  { name: 'Teddy Bears', kind: 'teddy', item: 'teddy', sign: '#6b4a22', say: 'Every bear needs a good home for Christmas.' },
+  { name: 'Sparklers', kind: 'sparkler', item: 'sparkler', sign: '#1f2a4a', say: 'Hold it out and write your name in the air!' },
+  { name: 'Marshmallows', kind: 'marsh', item: 'marshmallow', sign: '#5a3a2a', say: 'Toasted over the coals, golden and gooey.' },
+  { name: 'Wreaths & Mistletoe', kind: 'wreath', item: 'mistletoe', sign: '#1f5131', say: 'Hang a sprig over the door. You never know!' },
+  { name: 'Christmas Trees', kind: 'trees', item: null, sign: '#23452f', say: 'Fresh from the forest. Take one to the Cosy Cottage and decorate it!' },
 ];
 const SW = 3.4, SD = 2.3, WALL_H = 2.35;
 
@@ -288,6 +300,68 @@ function goods(kind, m, g) {
       const sg = new THREE.ExtrudeGeometry(star, { depth: 0.02, bevelEnabled: false });
       for (const x of xs(5)) { add(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 12), std(0xffffff), x, counterY + 0.015, front); for (let k = 0; k < 4; k++) add(sg, std(pick([0xe8b86a, 0xf3e5b5, 0xc98a4a])), x + (R() - 0.5) * 0.2, counterY + 0.04, front + (R() - 0.5) * 0.2).rotation.x = -Math.PI / 2; }
       shelves((x, y, z) => add(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 8), std(pick([0xc0392b, 0x2e8b57, 0x2f6fd0])), x, y + 0.07, z), 7);
+      return;
+    }
+    case 'waffle': {
+      for (const x of xs(6)) { add(new THREE.BoxGeometry(0.16, 0.2, 0.03), std(0xd9a248), x, counterY + 0.14, front).rotation.x = -0.3; add(new THREE.BoxGeometry(0.16, 0.06, 0.035), std(0x4a2814), x, counterY + 0.22, front + 0.02).rotation.x = -0.3; }
+      const iron = add(new THREE.BoxGeometry(0.5, 0.12, 0.4), std(0x2c2f38, { metalness: 0.6, roughness: 0.4 }), -0.9, counterY + 0.06, shelfZ + 0.3); void iron;
+      shelves((x, y, z) => add(new THREE.BoxGeometry(0.16, 0.2, 0.03), std(0xd9a248), x, y + 0.1, z), 7);
+      return;
+    }
+    case 'wurst': {
+      const grill = add(new THREE.BoxGeometry(1.4, 0.08, 0.5), std(0x2c2f38, { metalness: 0.6 }), 0, counterY + 0.05, shelfZ + 0.35);
+      add(new THREE.BoxGeometry(1.35, 0.02, 0.45), glow(0xff5a1a, 1.4), 0, counterY + 0.1, shelfZ + 0.35);
+      for (let i = 0; i < 9; i++) add(new THREE.CapsuleGeometry(0.025, 0.25, 3, 6), std(0x8a3a1a, { roughness: 0.4 }), -0.6 + i * 0.15, counterY + 0.14, shelfZ + 0.35).rotation.x = Math.PI / 2;
+      for (const x of xs(5)) add(new THREE.CapsuleGeometry(0.035, 0.18, 3, 8), std(0xc98a3e), x, counterY + 0.04, front).rotation.z = Math.PI / 2;
+      void grill; return;
+    }
+    case 'floss': {
+      const pm = std(0xff9ad0, { roughness: 1, emissive: 0x401028 }), bm = std(0x9ad8ff, { roughness: 1, emissive: 0x102840 });
+      for (const x of xs(7)) for (const y of [1.95]) { add(new THREE.CylinderGeometry(0.006, 0.006, 0.25, 4), std(0xffffff), x, y - 0.15, SD / 2 - 0.12); add(new THREE.SphereGeometry(0.1, 8, 6), R() < 0.6 ? pm : bm, x, y, SD / 2 - 0.12); }
+      add(new THREE.CylinderGeometry(0.3, 0.25, 0.3, 14), std(0xd8d8e0, { metalness: 0.6 }), 0.8, counterY + 0.15, front - 0.1);
+      add(new THREE.SphereGeometry(0.22, 10, 8), pm, 0.8, counterY + 0.32, front - 0.1).scale.y = 0.5;
+      return;
+    }
+    case 'bells': {
+      const gold = std(0xf2c14e, { metalness: 0.85, roughness: 0.25 }), strap = std(0xb51f22);
+      for (const x of xs(6)) { add(new THREE.BoxGeometry(0.04, 0.6, 0.01), strap, x, 1.85, SD / 2 - 0.12); for (let k = 0; k < 4; k++) add(new THREE.SphereGeometry(0.035, 8, 6), gold, x, 1.65 + k * 0.13, SD / 2 - 0.1); }
+      for (const x of xs(8)) add(new THREE.SphereGeometry(0.05, 8, 6), gold, x, counterY + 0.05, front);
+      shelves((x, y, z) => add(new THREE.ConeGeometry(0.07, 0.12, 10, 1, true), gold, x, y + 0.06, z), 8);
+      return;
+    }
+    case 'musicbox': {
+      for (const x of xs(5)) { add(new THREE.BoxGeometry(0.22, 0.12, 0.16), std(pick([0x7a2a1a, 0x2a4a6a, 0x2e5d3a])), x, counterY + 0.06, front); add(new THREE.BoxGeometry(0.22, 0.02, 0.16), std(0xf2c14e, { metalness: 0.8 }), x, counterY + 0.13, front); add(new THREE.ConeGeometry(0.025, 0.06, 8), std(0xff9ad0), x, counterY + 0.17, front); }
+      shelves((x, y, z) => add(new THREE.BoxGeometry(0.18, 0.1, 0.14), std(pick([0x7a2a1a, 0x2a4a6a, 0x5a2a5a])), x, y + 0.05, z), 6);
+      return;
+    }
+    case 'teddy': {
+      const fur = [0xa0703a, 0x7a5232, 0xd8b080, 0xffffff];
+      const bear = (x, y, z, s) => { const c = std(pick(fur), { roughness: 1 }); add(new THREE.SphereGeometry(0.09 * s, 8, 6), c, x, y + 0.09 * s, z); add(new THREE.SphereGeometry(0.07 * s, 8, 6), c, x, y + 0.22 * s, z); for (const sx of [-1, 1]) add(new THREE.SphereGeometry(0.025 * s, 6, 4), c, x + sx * 0.05 * s, y + 0.28 * s, z); add(new THREE.BoxGeometry(0.08 * s, 0.025 * s, 0.02 * s), std(0xb51f22), x, y + 0.16 * s, z + 0.06 * s); };
+      for (const x of xs(5)) bear(x, counterY, front, 1.2);
+      shelves((x, y, z) => bear(x, y, z, 0.9), 6);
+      return;
+    }
+    case 'sparkler': {
+      for (const x of xs(5)) { add(new THREE.CylinderGeometry(0.07, 0.07, 0.25, 10), std(pick([0x2f6fd0, 0xc0392b, 0xf2c14e])), x, counterY + 0.125, front); for (let k = 0; k < 6; k++) add(new THREE.CylinderGeometry(0.004, 0.004, 0.35, 3), std(0x777777, { metalness: 0.6 }), x + (R() - 0.5) * 0.08, counterY + 0.35, front + (R() - 0.5) * 0.08); }
+      for (const x of xs(4)) add(new THREE.SphereGeometry(0.03, 6, 4), glow(0xfff2b0, 3), x, 2.0, SD / 2 - 0.12);
+      return;
+    }
+    case 'marsh': {
+      const brazier2 = add(new THREE.CylinderGeometry(0.3, 0.22, 0.2, 10), std(0x2c2f38, { metalness: 0.6 }), -0.8, counterY + 0.1, front - 0.15);
+      add(new THREE.CylinderGeometry(0.27, 0.27, 0.03, 10), glow(0xff5a1a, 1.8), -0.8, counterY + 0.2, front - 0.15);
+      for (let i = 0; i < 12; i++) add(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 8), std(R() < 0.5 ? 0xf6efe0 : 0xc8904a), 0.1 + (i % 6) * 0.15, counterY + 0.02, front - 0.05 + Math.floor(i / 6) * 0.12);
+      shelves((x, y, z) => add(new THREE.CylinderGeometry(0.08, 0.08, 0.16, 8), std(0xf6efe0), x, y + 0.08, z), 7);
+      void brazier2; return;
+    }
+    case 'wreath': {
+      for (const x of xs(4)) { const wr = add(new THREE.TorusGeometry(0.17, 0.06, 6, 14), m.pine, x, 1.85, SD / 2 - 0.12); void wr; add(new THREE.BoxGeometry(0.1, 0.06, 0.03), std(0xb51f22), x, 1.68, SD / 2 - 0.08); }
+      for (const x of xs(6)) add(new THREE.SphereGeometry(0.07, 6, 5), std(0x5a8a3a), x, counterY + 0.06, front);
+      shelves((x, y, z) => add(new THREE.TorusGeometry(0.1, 0.035, 5, 10), m.pine, x, y + 0.12, z), 6);
+      return;
+    }
+    case 'trees': {
+      for (const x of xs(4)) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.8, 7), m.pine); t.position.set(x, counterY + 0.4, front - 0.05); g.add(t); }
+      for (const x of [-1.1, 1.1]) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.4, 7), m.pine); t.position.set(x, 0.85, SD / 2 + 0.55); g.add(t); }
       return;
     }
     case 'cheese': {
@@ -558,45 +632,6 @@ function houseRow(w, side, skip = null) {
   }
 }
 
-function church(w) {
-  const g = new THREE.Group(), stone = new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.95 });
-  const E = HALF + 1.2, W = 14, H = 14, D = 24;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), stone); body.position.set(0, H / 2, -D / 2); g.add(body);
-  const gable = new THREE.Mesh(gableGeo(W, 7, D), stone); gable.position.set(0, H, -D / 2); g.add(gable);
-  const rg = new THREE.Group(); rg.position.z = -D / 2; g.add(rg);
-  roof(rg, W / 2 + 0.4, 7 * (W / 2 + 0.4) / (W / 2), D + 0.6, H - 0.4, new THREE.MeshStandardMaterial({ color: 0x3a3f4a }), w.m.snow, 0.2);
-  // tower + spire
-  const tw = 5.2, th = 24;
-  const tower = new THREE.Mesh(new THREE.BoxGeometry(tw, th, tw), stone); tower.position.set(0, th / 2, -1.5); g.add(tower);
-  const spire = new THREE.Mesh(new THREE.ConeGeometry(tw * 0.72, 12, 4), new THREE.MeshStandardMaterial({ color: 0x3f6f5f, roughness: 0.6 })); spire.rotation.y = Math.PI / 4; spire.position.set(0, th + 6, -1.5); g.add(spire);
-  const cross = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.4, 0.15), w.m.gold); cross.position.set(0, th + 12.6, -1.5); g.add(cross);
-  const crossB = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.15, 0.15), w.m.gold); crossB.position.set(0, th + 12.8, -1.5); g.add(crossB);
-  // clock face (glowing) + rose window + doors
-  const clockTex = canvasTex(64, 64, g2 => {
-    g2.fillStyle = '#fff4d6'; g2.beginPath(); g2.arc(32, 32, 30, 0, 7); g2.fill(); g2.strokeStyle = '#3a2a1a'; g2.lineWidth = 3; g2.stroke();
-    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; g2.fillStyle = '#3a2a1a'; g2.fillRect(32 + Math.sin(a) * 24 - 1.5, 32 - Math.cos(a) * 24 - 1.5, 3, 3); }
-    g2.lineWidth = 3; g2.beginPath(); g2.moveTo(32, 32); g2.lineTo(32, 14); g2.moveTo(32, 32); g2.lineTo(44, 36); g2.stroke();
-  });
-  const clock = new THREE.Mesh(new THREE.CircleGeometry(1.4, 24), new THREE.MeshStandardMaterial({ map: clockTex, emissive: 0xffe0a0, emissiveMap: clockTex, emissiveIntensity: 0.9 }));
-  clock.position.set(0, th - 3, -1.5 + tw / 2 + 0.02); g.add(clock);
-  const roseTex = canvasTex(64, 64, g2 => {
-    g2.fillStyle = '#000'; g2.fillRect(0, 0, 64, 64);
-    const cs = ['#d8232a', '#2f6fd0', '#f2c14e', '#2e8b57', '#8e44ad'];
-    for (let i = 0; i < 12; i++) { g2.fillStyle = cs[i % cs.length]; g2.beginPath(); g2.moveTo(32, 32); g2.arc(32, 32, 30, i / 12 * Math.PI * 2, (i + 1) / 12 * Math.PI * 2); g2.fill(); }
-    g2.strokeStyle = '#222'; g2.lineWidth = 3; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; g2.beginPath(); g2.moveTo(32, 32); g2.lineTo(32 + Math.cos(a) * 30, 32 + Math.sin(a) * 30); g2.stroke(); }
-    g2.fillStyle = '#ffe27a'; g2.beginPath(); g2.arc(32, 32, 7, 0, 7); g2.fill();
-  });
-  const rose = new THREE.Mesh(new THREE.CircleGeometry(1.5, 24), new THREE.MeshStandardMaterial({ map: roseTex, emissive: 0xffffff, emissiveMap: roseTex, emissiveIntensity: 1.2 }));
-  rose.position.set(0, 9.5, 1.1 + 0.02); g.add(rose);
-  const door = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3.6), new THREE.MeshStandardMaterial({ color: 0x4a2a18 })); door.position.set(0, 1.8, 1.12); g.add(door);
-  const doorGlow = new THREE.Mesh(new THREE.CircleGeometry(1.2, 16, 0, Math.PI), w.mk.winGlow); doorGlow.position.set(0, 3.6, 1.12); g.add(doorGlow);
-  for (const s of [-1, 1]) { const win = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 3.2), w.mk.winGlow); win.position.set(s * 4.5, 6, 0.02); g.add(win); }
-  // steps
-  for (let i = 0; i < 3; i++) { const st = new THREE.Mesh(new THREE.BoxGeometry(5 - i * 0.6, 0.2, 1.2 - i * 0.35), stone); st.position.set(0, 0.1 + i * 0.2, 1.7 - i * 0.18); g.add(st); }
-  shadowAll(g, false, true);
-  w.add(g, 0, 0, -E - 1.2, 0);
-}
-
 function sky(scene) {
   // blue-hour sky: deep blue overhead fading to a violet-rose glow on the horizon
   const geo = new THREE.SphereGeometry(450, 24, 12);
@@ -617,10 +652,10 @@ function sky(scene) {
   moon.position.set(-160, 190, -300); moon.lookAt(0, 0, 0); scene.add(moon);
   scene.fog = new THREE.Fog(0x2a2a4a, 45, 150);
   scene.background = new THREE.Color(0x26305e);
-  scene.add(new THREE.HemisphereLight(0x7f8fc8, 0x2a2238, 0.9));
+  const hemi = new THREE.HemisphereLight(0x7f8fc8, 0x2a2238, 0.9); scene.add(hemi); scene.userData.hemi = hemi;
   const moonL = new THREE.DirectionalLight(0xb8c8ff, 0.9);
-  moonL.position.set(-30, 50, -40); moonL.castShadow = true; moonL.shadow.mapSize.set(2048, 2048);
-  const c = moonL.shadow.camera; c.left = -45; c.right = 45; c.top = 45; c.bottom = -45; c.near = 1; c.far = 160;
+  moonL.position.set(-30, 50, -40); moonL.castShadow = true; moonL.shadow.mapSize.set(2048, 2048); scene.userData.moon = moonL;
+  const c = moonL.shadow.camera; c.left = -58; c.right = 58; c.top = 58; c.bottom = -58; c.near = 1; c.far = 160;
   moonL.shadow.bias = -0.0006; moonL.shadow.normalBias = 0.03;
   scene.add(moonL);
 }
@@ -635,13 +670,14 @@ export function buildMarket(w) {
     winGlow: new THREE.MeshStandardMaterial({ color: 0xffd890, emissive: 0xffb347, emissiveIntensity: 1.4 }),
     winDark: new THREE.MeshStandardMaterial({ color: 0x26304a }),
   };
-  w.spin = []; w.fires = [];
-  w.half = HALF;
+  w.spin = []; w.fires = []; w.links = [];
+  w.half = 1e4;               // no hard clamp: the walls keep you in (the church and the nativity lie outside the square)
   sky(w.scene);
   const cob = new THREE.MeshStandardMaterial({ map: cobbleTex(), roughness: 0.9 });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), cob); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; w.scene.add(ground);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), cob); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; w.scene.add(ground);
   // snow banks along the house fronts + invisible walls
-  for (const [x, z, sx, sz] of [[0, -HALF - 1, HALF * 2 + 4, 2], [0, HALF + 1, HALF * 2 + 4, 2], [-HALF - 1, 0, 2, HALF * 2 + 4], [HALF + 1, 0, 2, HALF * 2 + 4]]) w.box(x, 0, z, sx, 8, sz, null);
+  const NW = HALF + 2, door = 2.8;     // the north edge stays open at the church tower door
+  for (const [x, z, sx, sz] of [[-(door + NW) / 2, -HALF - 1, NW - door, 2], [(door + NW) / 2, -HALF - 1, NW - door, 2], [0, HALF + 1, HALF * 2 + 4, 2], [-HALF - 1, 0, 2, HALF * 2 + 4], [HALF + 1, 0, 2, HALF * 2 + 4]]) w.box(x, 0, z, sx, 8, sz, null);
 
   // the stalls: 4 rows of 4 round the tree, each row has a wide gap in the middle and the corners are open
   const stalls = [], lights = [];
@@ -656,15 +692,21 @@ export function buildMarket(w) {
       stalls.push(stall(w, info, x, z, rot, lights));
     }
   }
+  // the outer rows: five stalls down each of the west and east sides, facing in
+  for (const [sx, rot] of [[-1, Math.PI / 2], [1, -Math.PI / 2]]) for (const zz of [-24, -12, 0, 12, 24]) {
+    const info = order[k++]; if (!info) break;
+    stalls.push(stall(w, info, sx * 38, sx > 0 ? -zz : zz, rot, []));
+  }
+  for (const sx of [-1, 1]) for (const zz of [-18, 0, 18]) { const l = new THREE.PointLight(0xffc880, 12, 11, 1.6); l.position.set(sx * 36.4, 2.2, zz); w.scene.add(l); }
   // one warm light for each pair of neighbouring stalls (keeps the light count down)
   for (let i = 0; i < lights.length; i += 2) {
-    const p = lights[i].clone().add(lights[i + 1]).multiplyScalar(0.5);
+    const p = lights[i + 1] ? lights[i].clone().add(lights[i + 1]).multiplyScalar(0.5) : lights[i].clone();
     const l = new THREE.PointLight(0xffc880, 12, 9, 1.6); l.position.copy(p); w.scene.add(l);
   }
   christmasTree(w);
   // strings of lights from the top of the tree out to the stall roofs
   const wireM = new THREE.LineBasicMaterial({ color: 0x1a1a22 });
-  for (const s of stalls.filter((_, i) => i % 4 === 1 || i % 4 === 2)) {      // the stalls either side of each row's gap
+  for (const s of stalls.slice(0, 16).filter((_, i) => i % 4 === 1 || i % 4 === 2)) {      // the stalls either side of each row's gap
     const top = new THREE.Vector3(0, 10.4, 0), end = s.at(0, 2.3 / 2 + 0.3).setY(3.3), pts = [];
     for (let k = 0; k <= 24; k++) { const t = k / 24, q = top.clone().lerp(end, t); q.y -= Math.sin(t * Math.PI) * 1.6; pts.push(q); }
     w.fairy(pts.map(q => [q.x, q.y, q.z]), { spacing: 0.3, sag: 0, size: 0.06 });
@@ -689,12 +731,16 @@ export function buildMarket(w) {
     const t = makePineTree(m, 3.2, 1.2); w.add(t, x, 0, z, R() * 6); w.cyl(x, z, 0.6, 0, 2);
     const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.5, 0.6, 10), w.mk.plank); tub.position.set(x, 0.3, z); w.scene.add(tub);
   }
-  houseRow(w, 'n', [-7, 7]); houseRow(w, 's'); houseRow(w, 'w'); houseRow(w, 'e');
+  houseRow(w, 'n', [-14.2, 14.2]); houseRow(w, 's'); houseRow(w, 'w'); houseRow(w, 'e');
   church(w);
+  nativity(w);
+  rink(w, 0, 37, 11, 6);
+  cottage(w, -41, 36, Math.PI / 2);
+  sledSign(w, 41, 38, -Math.PI / 2);
 
   // carol singers in front of the church
-  w.singersAt = new THREE.Vector3(0, 0, -25);
-  const sl = new THREE.PointLight(0xffd0a0, 12, 9, 1.6); sl.position.set(0, 3, -22); w.scene.add(sl);
+  w.singersAt = new THREE.Vector3(0, 0, -36);
+  const sl = new THREE.PointLight(0xffd0a0, 12, 9, 1.6); sl.position.set(0, 3, -33); w.scene.add(sl);
   // more little fir trees in tubs and benches along the outer walk
   for (const [x, z] of [[-16, -29.5], [16, -29.5], [-22, 29.5], [4, 29.5], [20, 29.5], [-29.5, -20], [-29.5, 22], [29.5, 18], [29.5, -20]]) {
     const t = makePineTree(m, 3, 1.1); w.add(t, x, 0, z, R() * 6); w.cyl(x, z, 0.6, 0, 2);

@@ -359,33 +359,56 @@ function spawnsLine(list, x, z, dx, dz, n, faceYaw) { for (let i = 0; i < n; i++
 // yaw that makes -Z face toward (tx,tz) from (x,z)
 const faceTo = (x, z, tx = 0, tz = 0) => Math.atan2(-(tx - x), -(tz - z));
 
+
+// Round gazebo (park): floor radius 3.8, 8 posts, rails between them except at the four doorways (N, E, S, W).
+function gazebo(w, cx, cz) {
+  const m = w.m, R0 = 3.8, RP = 3.55;
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(R0, R0, 0.3, 32), m.wood); floor.position.set(cx, 0.15, cz); floor.castShadow = floor.receiveShadow = true; w.scene.add(floor);
+  for (const [hx, hz] of [[3.6, 1.4], [1.4, 3.6], [3.1, 2.4], [2.4, 3.1]]) w.box(cx, 0, cz, hx * 2, 0.3, hz * 2, null, { snow: false });   // round-ish step
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(R0, 0.06, 4, 40), m.white); lip.rotation.x = Math.PI / 2; lip.position.set(cx, 0.3, cz); w.scene.add(lip);
+  for (let i = 0; i < 8; i++) {
+    const a = (i + 0.5) / 8 * Math.PI * 2, x = cx + Math.cos(a) * RP, z = cz + Math.sin(a) * RP;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 2.75, 8), m.white); post.position.set(x, 0.3 + 1.37, z); post.castShadow = true; w.scene.add(post);
+    w.cyl(x, z, 0.16, 0, 3.05);
+  }
+  for (let i = 0; i < 8; i += 2) {              // rails on the four diagonal sides
+    const a0 = (i + 0.5) / 8 * Math.PI * 2, a1 = (i + 1.5) / 8 * Math.PI * 2;
+    for (const y of [0.75, 1.2]) {
+      const rail = new THREE.Mesh(new THREE.TorusGeometry(RP, 0.05, 4, 12, a1 - a0), m.white);
+      rail.rotation.set(Math.PI / 2, 0, a0); rail.position.set(cx, y, cz); w.scene.add(rail);
+    }
+    for (let k = 1; k < 6; k++) {
+      const a = a0 + (a1 - a0) * k / 6, bx = cx + Math.cos(a) * RP, bz = cz + Math.sin(a) * RP;
+      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.9, 5), m.white); bal.position.set(bx, 0.75, bz); w.scene.add(bal);
+      w.cyl(bx, bz, 0.22, 0, 1.25);
+    }
+  }
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(5.0, 2.3, 32), m.roofRed); roof.position.set(cx, 4.2, cz); roof.castShadow = true; w.scene.add(roof);
+  const roofSnow = new THREE.Mesh(new THREE.ConeGeometry(4.1, 1.7, 32), m.snow); roofSnow.position.set(cx, 4.62, cz); w.scene.add(roofSnow);
+  const eave = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, 0.25, 32, 1, true), m.white); eave.position.set(cx, 3.1, cz); w.scene.add(eave);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), m.gold); ball.position.set(cx, 5.55, cz); w.scene.add(ball);
+  w.cyl(cx, cz, 4.0, 3.0, 5.4, false);                                   // roof stops snowballs
+  for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; w.icicle(cx + Math.cos(a) * 4.05, 3.0, cz + Math.sin(a) * 4.05, 0.9); }
+  w.fairy(Array.from({ length: 33 }, (_, i) => { const a = i / 32 * Math.PI * 2; return [cx + Math.cos(a) * 4.1, 3.05, cz + Math.sin(a) * 4.1]; }), { sag: 0, spacing: 0.4 });
+}
+
+// A lumpy patch of slippery ice on the snow.
+function icePatch(w, x, z, r) {
+  const shape = new THREE.Shape();
+  for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI * 2, rr = r * (1 + 0.12 * Math.sin(a * 3 + 1) + 0.08 * Math.sin(a * 5)); shape[i ? 'lineTo' : 'moveTo'](Math.cos(a) * rr, Math.sin(a) * rr); }
+  const ice = new THREE.Mesh(new THREE.ShapeGeometry(shape), w.m.pond);
+  ice.rotation.x = -Math.PI / 2; ice.position.set(x, 0.025, z); ice.receiveShadow = true; w.scene.add(ice);
+  w.iceZones.push({ x, z, r: r * 0.95 });
+}
+
 // ---------- PARK ----------
 function buildPark(w) {
   const m = w.m, H = 38;
   w.ground(220, m.snowGround);
   w.border(H);
 
-  // Gazebo: 7x7 floor, 8 posts, railings with an opening on every side, snowy roof with icicles.
-  const G = 3.5;
-  w.box(0, 0, 0, 7.6, 0.3, 7.6, m.wood, { snow: false });
-  for (const [x, z] of [[-G, -G], [G, -G], [-G, G], [G, G]]) {
-    w.box(x, 0.3, z, 0.25, 2.7, 0.25, m.white);
-  }
-  for (const s of [-1, 1]) for (const half of [-1, 1]) {
-    w.box(half * G * 0.62, 0.3, s * G, G * 0.55, 0.9, 0.12, m.white);   // rails N/S, door gap in the middle
-    w.box(s * G, 0.3, half * G * 0.62, 0.12, 0.9, G * 0.55, m.white);   // rails E/W
-  }
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 2.2, 4), m.roofRed);
-  roof.position.y = 4.1; roof.rotation.y = Math.PI / 4; roof.castShadow = true; w.scene.add(roof);
-  const roofSnow = new THREE.Mesh(new THREE.ConeGeometry(4.6, 1.6, 4), m.snow);
-  roofSnow.position.y = 4.55; roofSnow.rotation.y = Math.PI / 4; w.scene.add(roofSnow);
-  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.3), m.gold); star.position.y = 5.5; w.scene.add(star);
-  w.box(0, 3.0, 0, 8, 0.25, 8, null, { move: false });                    // roof stops snowballs
-  for (let i = -3; i <= 3; i++) for (const s of [-1, 1]) {
-    if (i % 2) { w.icicle(i, 3.0, s * 3.95, 0.9); w.icicle(s * 3.95, 3.0, i + 0.5, 0.9); }
-  }
-  const e = 3.9, top = 3.05;
-  w.fairy([[-e, top, -e], [e, top, -e], [e, top, e], [-e, top, e], [-e, top, -e]], { sag: 0.2 });
+  // Round gazebo: a round floor, 8 white posts, railings with four openings, a round snowy roof with icicles.
+  gazebo(w, 0, 0);
 
   // Paths of lamp posts, benches, hedges for cover, snowmen.
   for (const [x, z] of ring(8, 13, 0, 0, Math.PI / 8)) lamp(w, x, z);
@@ -401,6 +424,8 @@ function buildPark(w) {
   const pond = new THREE.Mesh(new THREE.CircleGeometry(6, 28), m.pond);
   pond.rotation.x = -Math.PI / 2; pond.position.set(-16, 0.02, 18); pond.receiveShadow = true; w.scene.add(pond);
   w.iceZones.push({ x: -16, z: 18, r: 6 });
+  // A slippery ice patch beside the gazebo (between the benches)
+  icePatch(w, 7.2, 0, 3.0);
 
   // Trees with icicles, kept away from the middle.
   const spots = [[-30, -28], [-24, -30], [-32, -16], [-27, 30], [-33, 22], [27, -30], [32, -22], [24, -26], [30, 28], [25, 33], [33, 16],
@@ -858,8 +883,66 @@ function buildVillage(w) {
   for (const [x, z] of [...ring(10, 33, 0, 0, 0.3), [-10, 0], [10, 0]]) w.spawns.all.push({ x, z, yaw: faceTo(x, z) });
 }
 
+
+// ---------- ICE RINK (a big outdoor skating rink) ----------
+// A 64 x 32 m rink with low boards and four gates. The ice is slippery (shared/ice.js) and has no snow to scoop, so you
+// skate out to the snow banks to reload. Cover on the ice: hockey goals, a warming tree island, snow-pile mounds.
+function buildRink(w) {
+  const m = w.m, H = 46, RX = 32, RZ = 16;
+  w.ground(240, m.snowGround);
+  w.border(H);
+  const ice = new THREE.Mesh(new THREE.PlaneGeometry(RX * 2, RZ * 2), m.pond);
+  ice.rotation.x = -Math.PI / 2; ice.position.y = 0.03; ice.receiveShadow = true; w.scene.add(ice);
+  w.iceZones.push({ x0: -RX, x1: RX, z0: -RZ, z1: RZ });
+  // painted lines (red centre line, blue lines, centre circle)
+  const line = (x, z, sx, sz, c) => { const l = new THREE.Mesh(new THREE.PlaneGeometry(sx, sz), new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 })); l.rotation.x = -Math.PI / 2; l.position.set(x, 0.035, z); w.scene.add(l); };
+  line(0, 0, 0.35, RZ * 2, 0xc0392b); line(-11, 0, 0.3, RZ * 2, 0x2f6fd0); line(11, 0, 0.3, RZ * 2, 0x2f6fd0);
+  const circ = new THREE.Mesh(new THREE.RingGeometry(4.3, 4.6, 40), new THREE.MeshStandardMaterial({ color: 0x2f6fd0 })); circ.rotation.x = -Math.PI / 2; circ.position.y = 0.036; w.scene.add(circ);
+  // boards: white with a red top rail, gates in the middle of each side and at both ends
+  const board = (x, z, sx, sz) => { w.box(x, 0, z, sx, 1.05, sz, m.white); w.box(x, 1.05, z, sx + 0.04, 0.1, sz + 0.04, m.red, { collide: false }); };
+  for (const s of [-1, 1]) {
+    board(-RX / 2 - 2.2, s * RZ, RX - 4.4 + 0.01, 0.25); board(RX / 2 + 2.2, s * RZ, RX - 4.4, 0.25);   // long sides, 4.4 m gate in the middle
+    board(s * RX, -RZ / 2 - 1.6, 0.25, RZ - 3.2); board(s * RX, RZ / 2 + 1.6, 0.25, RZ - 3.2);           // ends, gate in the middle
+  }
+  // hockey goals (cover), a tree island with a fence in the middle, snow mounds
+  for (const s of [-1, 1]) {
+    const gx = s * (RX - 5);
+    w.box(gx + s * 0.6, 0, 0, 0.15, 1.2, 3.0, m.red);
+    for (const z of [-1.5, 1.5]) w.box(gx, 0, z, 1.2, 1.2, 0.12, m.red);
+    const net = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 2.9), new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 })); net.position.set(gx, 0.6, 0); w.scene.add(net);
+  }
+  const big = makePineTree(m, 9, 3); w.add(big, 0, 0, 0);
+  w.cyl(0, 0, 2.2, 0, 2); w.cyl(0, 0, 1.6, 1.9, 9, false);
+  const island = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.6, 0.35, 24), m.snow); island.position.y = 0.17; w.scene.add(island);
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.45), m.gold); star.position.set(0, 9, 0); w.scene.add(star);
+  for (let k = 0; k < 3; k++) {
+    const pts = []; for (let i = 0; i <= 36; i++) { const a = i / 36 * Math.PI * 3 + k * 2; const y = 1.4 + k * 2.2 + i / 36 * 2; const rr = 3 * (1 - (y - 1) / 8) + 0.2; pts.push([Math.cos(a) * rr, y, Math.sin(a) * rr]); }
+    w.fairy(pts, { sag: 0, spacing: 0.5, size: 0.065 });
+  }
+  for (const [x, z] of [[-20, -8], [-20, 8], [20, -8], [20, 8], [-8, -10], [8, 10], [-6, 9], [6, -9]]) {
+    const mound = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), m.snow); mound.scale.set(1.5, 0.9, 1.1); mound.position.set(x, 0, z); mound.castShadow = mound.receiveShadow = true; w.scene.add(mound);
+    w.box(x, 0, z, 3.0, 1.05, 2.0, null, { snow: true });
+  }
+  // round the rink: lamp posts + strings of lights across, benches, a skate hut, trees, snowmen
+  const lampsAt = [];
+  for (let x = -RX; x <= RX; x += 16) for (const s of [-1, 1]) { lamp(w, x, s * (RZ + 2)); lampsAt.push([x, s * (RZ + 2)]); }
+  for (let i = 0; i < lampsAt.length - 2; i += 2) {
+    const [x0, z0] = lampsAt[i], [x1, z1] = lampsAt[i + 1];
+    w.fairy([[x0, 3.6, z0], [x1, 3.6, z1]], { sag: 1.6, spacing: 0.5 });
+  }
+  for (const [x, z, r] of [[-12, -RZ - 4, 0], [12, -RZ - 4, 0], [-12, RZ + 4, Math.PI], [12, RZ + 4, Math.PI], [-RX - 4, -8, Math.PI / 2], [RX + 4, 8, -Math.PI / 2]]) bench(w, x, z, r);
+  cabin(w, 0, -RZ - 9, false);           // the skate hut
+  cabin(w, 0, RZ + 9, false);            // and the cocoa hut opposite
+  snowman(w, -RX - 5, 12, 2.2); snowman(w, RX + 5, -12, -0.8); snowman(w, -26, -RZ - 6, 0.3);
+  [[-40, -30], [40, -30], [-40, 30], [40, 30], [-24, -34], [24, 34], [-42, 0], [42, 0], [-30, 36], [30, -36], [0, -38], [0, 40]].forEach(([x, z], i) => w.tree(x, z, 5.5 + (i % 3), 2.1, 2));
+  spawnsLine(w.spawns.A, -40, 0, 0, 2.6, 8, faceTo(-40, 0));
+  spawnsLine(w.spawns.B, 40, 0, 0, 2.6, 8, faceTo(40, 0));
+  for (const [x, z] of [...ring(12, 38, 0, 0, 0.25), [-16, 0], [16, 0], [0, -12], [0, 12]]) w.spawns.all.push({ x, z, yaw: faceTo(x, z) });
+}
+
 export const MAPS = {
   park: { name: 'Park', blurb: 'Open snowy park with pine trees, hedges and a gazebo to hide behind.', build: buildPark, sky: { top: 0x9d8fd0, horizon: 0xe6dcef } },
   fort: { name: 'Snow Fort', blurb: 'A snow castle on a hill: frozen moat, outer and inner walls with ramparts, and a two-storey keep on the summit.', build: buildFort, sky: { top: 0x8f9bd6, horizon: 0xdde4f3 } },
+  rink: { name: 'Ice Rink', blurb: 'A huge outdoor skating rink: glide fast on the ice, reload from the snow banks round the edge.', build: buildRink, sky: { top: 0x8a94d0, horizon: 0xe8dcec } },
   village: { name: 'Snow Village', blurb: 'Igloos and log cabins around a big Christmas tree. Icicles on every roof.', build: buildVillage, sky: { top: 0xa08cc8, horizon: 0xf0d8d8 } },
 };

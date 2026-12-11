@@ -30,17 +30,18 @@
       <p>Wander an evening market: hot chocolate, snow globes, a carousel, carol singers and a giant tree.</p>
       <span class="badge play">Play</span>
     </button>
-    <button class="card soon" disabled>
+    <button class="card live" data-game="sled">
       <div class="art art-sled"><span>🛷</span></div>
       <h2>Sled Race</h2>
-      <p>Race down the hill. Turn too fast and you flip!</p>
-      <span class="badge">Coming soon</span>
+      <p>Race straight down the hill past trees, snowmen, rocks and cottages. Take the bridge or jump the ravine!</p>
+      <span class="badge play">Play</span>
+      <span class="badge best" id="sled-card-best"></span>
     </button>
-    <button class="card soon" disabled>
+    <button class="card live" data-game="tree">
       <div class="art art-tree"><span>🎄</span></div>
       <h2>Christmas Tree</h2>
-      <p>Decorate the tree in a cozy cabin by the fire.</p>
-      <span class="badge">Coming soon</span>
+      <p>Decorate the tree in the Cosy Cottage by the fire: baubles, lights, garland, candy canes and a star. It's saved for next time.</p>
+      <span class="badge play">Play</span>
     </button>
   </div>
   <footer class="hub-foot"><button id="music-btn" class="ghost">♪ Music: on</button></footer>
@@ -95,8 +96,55 @@
   </div>
 </section>
 
+<!-- ===== Sled Race lobby ===== -->
+<section id="sl-lobby" class="screen hidden">
+  <div class="panel lobby">
+    <h1 class="lobby-title">🛷 Sled Race</h1>
+    <div class="lobby-grid">
+      <div class="col">
+        <h3>Track</h3>
+        <div id="sl-track-pick" class="map-pick"></div>
+      </div>
+      <div class="col">
+        <h3>Race</h3>
+        <div class="seg-btns" id="sl-mode-pick">
+          <button data-v="race">Computer racers</button>
+          <button data-v="ghost">Ghost</button>
+          <button data-v="online">Online</button>
+        </div>
+        <p class="muted small" id="sl-mode-note"></p>
+        <div id="sl-race-opts">
+          <div class="row"><label>Computer sledders</label><div class="stepper" data-k="bots" data-min="1" data-max="5"></div></div>
+          <div class="row"><label>Their skill</label>
+            <div class="seg-btns small" id="sl-diff-pick"><button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="hard">Hard</button></div>
+          </div>
+        </div>
+        <div id="sl-online-opts">
+          <div class="row"><label>Server</label><input type="text" id="sl-server" placeholder="ws://host:8787"></div>
+          <div class="row"><label>Room</label><input type="text" id="sl-room" maxlength="24"></div>
+          <div class="row"><label>Your name</label><input type="text" id="sl-name" maxlength="16"></div>
+          <div class="row"><button id="sl-connect" class="ghost">Connect</button><span id="sl-net-status" class="muted small"></span></div>
+          <div id="sl-players" class="muted small"></div>
+        </div>
+        <h3>How to play</h3>
+        <ul class="howto">
+          <li><b>A / D</b> or <b>← →</b> steer · <b>W</b> tuck (faster) · <b>S</b> brake · <b>Esc</b> pause</li>
+          <li>Hit a tree, rock, snowman or cottage and you tumble: back to the slowest speed.</li>
+          <li>Ravines: cross on the <b>bridge</b>, or hit the <b>ramp</b> fast to jump. Fall in and you're pulled out at the slowest speed.</li>
+          <li>Your best run on each track is saved as a ghost to race against.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="lobby-buttons">
+      <button id="sl-back" class="ghost">← Back</button>
+      <button id="sl-start" class="big-btn">Start race</button>
+    </div>
+  </div>
+</section>
+
 <!-- ===== In-game ===== -->
 <div id="game-root" class="hidden">
+  <div id="mk-fade"></div>
   <div id="mk-hud" class="hidden">
     <div id="mk-dot"></div>
     <div id="mk-prompt"></div>
@@ -110,6 +158,53 @@
       <p class="muted">Click <b>Walk in</b> to lock the mouse. Press <b>Esc</b> any time to pause.</p>
       <button id="mk-resume" class="big-btn">Walk in</button>
       <div class="btn-row"><button id="mk-quit" class="ghost">Main menu</button></div>
+    </div>
+  </div>
+  <div id="sl-hud" class="hidden">
+    <div id="sl-top"><span id="sl-track"></span><span id="sl-best"></span></div>
+    <div id="sl-time"></div>
+    <div id="sl-pos"></div>
+    <div id="sl-speed"></div>
+    <div id="sl-count"></div>
+    <div id="sl-msg"></div>
+    <div id="sl-progress"><div id="sl-progress-others"></div><i id="sl-progress-dot"></i></div>
+    <div id="sl-help"><b>A/D</b> steer · <b>W</b> tuck · <b>S</b> brake · <b>Esc</b> pause</div>
+  </div>
+  <div id="sl-pause" class="overlay hidden">
+    <div class="panel small-panel">
+      <h2>Paused</h2>
+      <button id="sl-resume" class="big-btn">Keep sledding</button>
+      <div class="btn-row"><button id="sl-restart" class="ghost">Restart</button><button id="sl-quit" class="ghost">Change track</button></div>
+    </div>
+  </div>
+  <div id="sl-results" class="overlay hidden">
+    <div class="panel small-panel">
+      <h2 class="title"></h2>
+      <p class="subtitle muted"></p>
+      <div class="table"></div>
+      <div class="btn-row">
+        <button id="sl-again" class="big-btn">Race again</button>
+        <button id="sl-ghostbtn" class="ghost">Race my ghost</button>
+        <button id="sl-res-lobby" class="ghost">Change track</button>
+        <button id="sl-res-menu" class="ghost">Main menu</button>
+      </div>
+    </div>
+  </div>
+  <div id="tr-hud" class="hidden">
+    <div id="tr-flash"></div>
+    <div id="tr-dot"></div>
+    <div id="tr-held"></div>
+    <div id="tr-count"></div>
+    <div id="tr-prompt"></div>
+    <div id="tr-toast"></div>
+    <div id="tr-help"><b>WASD</b> walk · <b>Right-click</b> a box: pick up · <b>Click</b> the tree: put on · <b>C</b> crouch / put down · <b>Right-click</b> a decoration: take off · <b>Z</b> undo · <b>P</b> photo · <b>Esc</b> pause</div>
+  </div>
+  <div id="tr-pause" class="overlay hidden">
+    <div class="panel small-panel">
+      <h2>Christmas Tree</h2>
+      <p class="muted">Your tree is saved on this device. Click <b>Decorate</b> to carry on.</p>
+      <button id="tr-resume" class="big-btn">Decorate</button>
+      <div class="btn-row"><button id="tr-clear" class="ghost">Take everything off</button><button id="tr-quit" class="ghost">Main menu</button></div>
     </div>
   </div>
   <div id="sb-hud" class="hidden">

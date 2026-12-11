@@ -106,6 +106,19 @@ export const Sfx = {
       case 'shake': for (let i = 0; i < 4; i++) noise(t + i * 0.09, 0.07, { type: 'highpass', f0: 3500, q: 0.6, vol: 0.12 * vol }); break;
       case 'tink': bell(t, 2637, 0.6, 0.08 * vol, sfxBus); bell(t + 0.05, 3520, 0.4, 0.04 * vol, sfxBus); break;
       case 'whoosh': noise(t, 0.5, { f0: 300, f1: 900, q: 0.6, vol: 0.1 * vol, attack: 0.15 }); break;
+      case 'jingle': for (let i = 0; i < 7; i++) { const f = 2600 + Math.random() * 900; tone(t + i * 0.045 + Math.random() * 0.02, f, 0.25, { vol: 0.05 * vol, type: 'triangle' }); tone(t + i * 0.045, f * 1.48, 0.15, { vol: 0.02 * vol }); } noise(t, 0.3, { type: 'highpass', f0: 5000, q: 0.5, vol: 0.05 * vol }); break;
+      case 'musicbox': [[72, 0], [76, 0.35], [79, 0.7], [84, 1.05], [79, 1.4], [76, 1.75], [77, 2.1], [74, 2.45], [72, 2.8]].forEach(([m, d]) => bell(t + d, 440 * Math.pow(2, (m + 12 - 69) / 12), 0.9, 0.05 * vol, sfxBus)); break;   // a little tinkling tune (one octave up)
+      case 'fizz': noise(t, 0.5, { type: 'highpass', f0: 4200, q: 0.4, vol: 0.06 * vol, attack: 0.05 }); break;
+      case 'hug': noise(t, 0.3, { type: 'lowpass', f0: 400, q: 0.5, vol: 0.12 * vol, attack: 0.08 }); tone(t + 0.05, 520, 0.25, { vol: 0.03 * vol, f1: 660 }); break;
+      case 'squeak': tone(t, 1400, 0.12, { vol: 0.05 * vol, type: 'triangle', f1: 1900 }); break;
+      case 'door': noise(t, 0.4, { type: 'lowpass', f0: 600, f1: 200, q: 2, vol: 0.2 * vol, attack: 0.05 }); tone(t + 0.3, 90, 0.25, { vol: 0.15 * vol, f1: 60 }); break;
+      case 'chime': [523, 659, 784, 1047, 1319].forEach((f, i) => bell(t + i * 0.18, f, 1.6, 0.06 * vol, sfxBus)); break;
+      // Sled Race / tree
+      case 'thud': noise(t, 0.25, { type: 'lowpass', f0: 700, f1: 150, q: 0.8, vol: 0.4 * vol }); tone(t, 90, 0.2, { vol: 0.3 * vol, f1: 45 }); break;
+      case 'land': noise(t, 0.18, { type: 'lowpass', f0: 1200, f1: 300, q: 0.8, vol: 0.3 * vol }); break;
+      case 'place': tone(t, 1600 + Math.random() * 600, 0.15, { vol: 0.05 * vol, type: 'triangle' }); noise(t, 0.06, { f0: 2500, q: 1, vol: 0.06 * vol }); break;
+      case 'pickup': tone(t, 700, 0.08, { vol: 0.06 * vol, type: 'triangle', f1: 1100 }); break;
+      case 'camera': noise(t, 0.05, { type: 'highpass', f0: 3000, q: 0.7, vol: 0.2 * vol }); noise(t + 0.09, 0.08, { type: 'highpass', f0: 2000, q: 0.7, vol: 0.16 * vol }); break;
     }
   },
 };

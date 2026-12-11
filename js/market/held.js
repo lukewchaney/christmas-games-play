@@ -29,6 +29,15 @@ export const ITEMS = {
   snowglobe: { name: 'snow globe', grip: 0.03, at: [0, 0.01, -0.02], uses: Infinity, verb: 'Shake' },
   ornament: { name: 'glass ornament', grip: 0.006, at: [-0.07, 0.19, -0.04], uses: Infinity, verb: 'Look at it' },
   lantern: { name: 'paper lantern', grip: 0.01, at: [0, -0.04, -0.05], uses: Infinity, verb: 'Hold it up' },
+  waffle: { name: 'waffle on a stick', grip: 0.008, uses: 5, verb: 'Bite', done: 'Sticky fingers. All gone!' },
+  bratwurst: { name: 'bratwurst in a bun', grip: 0.022, at: [0, -0.02, 0], uses: 4, verb: 'Bite', done: 'That hit the spot.' },
+  cottoncandy: { name: 'candy floss', grip: 0.008, uses: 6, verb: 'Nibble', done: 'Just the stick left.' },
+  bell: { name: 'sleigh bell', grip: 0.012, uses: Infinity, verb: 'Ring it' },
+  musicbox: { name: 'music box', grip: 0.012, at: [0, -0.04, -0.02], uses: Infinity, verb: 'Wind it up' },
+  teddy: { name: 'teddy bear', grip: 0.014, at: [0, -0.03, -0.02], uses: Infinity, verb: 'Hug it' },
+  sparkler: { name: 'sparkler', grip: 0.005, uses: 8, verb: 'Wave it', done: 'The sparkler has burnt out.' },
+  marshmallow: { name: 'toasted marshmallows', grip: 0.007, uses: 3, verb: 'Eat one', done: 'Gooey and gone!' },
+  mistletoe: { name: 'sprig of mistletoe', grip: 0.007, uses: Infinity, verb: 'Hold it up' },
 };
 
 // Builds the held model. Returns { group, use(k) } where use(left/max) updates how much is left; tick(dt, shaking) animates.
@@ -135,6 +144,107 @@ export function makeHeld(kind) {
       for (const y of [-0.068, 0.068]) lan.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.012, 10), std(0x222222), 0, y, 0));
       for (let i = 0; i < 4; i++) lan.add(mesh(new THREE.TorusGeometry(0.06 * Math.cos((i - 1.5) * 0.35), 0.002, 3, 16), std(0x8a3a10), 0, (i - 1.5) * 0.035, 0).rotateX(Math.PI / 2));
       st.tick = (dt, t) => { lan.rotation.z = Math.sin(t * 1.7) * 0.12; paper.material.emissiveIntensity = 1.2 + Math.sin(t * 13) * 0.08 + Math.sin(t * 7.3) * 0.08; };
+      break;
+    }
+    case 'waffle': {
+      g.add(mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 6), std(0xe8d8b0), 0, 0.04, 0));
+      const c = document.createElement('canvas'); c.width = c.height = 32; const x2 = c.getContext('2d');
+      x2.fillStyle = '#d9a248'; x2.fillRect(0, 0, 32, 32); x2.fillStyle = '#a86a22'; for (let i = 0; i < 32; i += 8) { x2.fillRect(i, 0, 2, 32); x2.fillRect(0, i, 32, 2); }
+      x2.fillStyle = 'rgba(255,255,255,0.85)'; for (let i = 0; i < 40; i++) x2.fillRect(Math.random() * 32, Math.random() * 32, 1, 1);
+      const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+      const waf = mesh(new THREE.BoxGeometry(0.09, 0.12, 0.018), std(0xffffff, { map: t, roughness: 0.8 }), 0, 0.17, 0); waf.rotation.y = 0.3; g.add(waf);
+      const choc = mesh(new THREE.BoxGeometry(0.092, 0.04, 0.02), std(0x4a2814, { roughness: 0.3 }), 0, 0.215, 0); choc.rotation.y = 0.3; g.add(choc);
+      st.left = k => { waf.scale.y = 0.25 + 0.75 * k; waf.position.y = 0.11 + 0.06 * (0.25 + 0.75 * k) / 1; choc.visible = k > 0.7; waf.visible = k > 0.01; };
+      break;
+    }
+    case 'bratwurst': {
+      const bun = mesh(new THREE.CapsuleGeometry(0.024, 0.13, 4, 10), std(0xc98a3e, { roughness: 0.9 }), 0, 0.05, 0); g.add(bun);
+      const napkin = mesh(new THREE.CylinderGeometry(0.03, 0.028, 0.06, 10, 1, true), std(0xffffff, { side: THREE.DoubleSide, roughness: 1 }), 0, -0.01, 0); g.add(napkin);
+      const sausage = mesh(new THREE.CapsuleGeometry(0.014, 0.17, 4, 10), std(0x8a3a1a, { roughness: 0.4 }), -0.012, 0.07, 0.006); g.add(sausage);
+      const mustard = mesh(new THREE.BoxGeometry(0.006, 0.15, 0.004), std(0xf2c14e), -0.012, 0.075, 0.021); g.add(mustard);
+      st.left = k => { const s = 0.3 + 0.7 * k; for (const o of [bun, sausage, mustard]) { o.scale.y = s; } bun.position.y = -0.02 + 0.07 * s; sausage.position.y = -0.02 + 0.09 * s; mustard.position.y = sausage.position.y; mustard.visible = k > 0.5; };
+      break;
+    }
+    case 'cottoncandy': {
+      g.add(mesh(new THREE.CylinderGeometry(0.006, 0.004, 0.2, 6), std(0xffffff), 0, 0.06, 0));
+      const fluff = new THREE.Group(); fluff.position.y = 0.2; g.add(fluff);
+      const pm = std(0xff9ad0, { roughness: 1, emissive: 0x401028 });
+      for (let i = 0; i < 9; i++) { const a = i * 2.4, r = i ? 0.035 : 0; fluff.add(mesh(new THREE.SphereGeometry(0.045 - (i ? 0.012 : 0), 10, 8), pm, Math.cos(a) * r, (i % 3 - 1) * 0.025, Math.sin(a) * r)); }
+      st.left = k => { fluff.scale.setScalar(0.3 + 0.7 * k); fluff.visible = k > 0.01; };
+      break;
+    }
+    case 'bell': {
+      g.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.09, 8), std(0x6b3e1e), 0, 0, 0));          // wooden handle
+      const strap = mesh(new THREE.BoxGeometry(0.03, 0.16, 0.008), std(0xb51f22), 0, 0.12, 0); g.add(strap);
+      const bells = [];
+      for (let i = 0; i < 4; i++) { const b = mesh(new THREE.SphereGeometry(0.017, 10, 8), std(0xf2c14e, { metalness: 0.85, roughness: 0.25 }), 0, 0.065 + i * 0.038, 0.014); g.add(b); bells.push(b);
+        b.add(mesh(new THREE.BoxGeometry(0.02, 0.003, 0.004), std(0x3a2a10), 0, 0, 0.016)); }
+      st.ring = () => { st.ringT = 1; };
+      st.tick = (dt) => { st.ringT = Math.max(0, (st.ringT || 0) - dt * 1.5); bells.forEach((b, i) => { b.position.x = Math.sin((st.ringT || 0) * 40 + i) * 0.004 * (st.ringT || 0); }); };
+      break;
+    }
+    case 'musicbox': {
+      g.add(mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.06, 8), std(0x6b3e1e), 0, 0, 0));
+      const box = new THREE.Group(); box.position.y = 0.06; box.rotation.y = 0.3; g.add(box);
+      box.add(mesh(new THREE.BoxGeometry(0.1, 0.05, 0.075), std(0x7a2a1a, { roughness: 0.4 }), 0, 0, 0));
+      box.add(mesh(new THREE.BoxGeometry(0.104, 0.008, 0.079), std(0xf2c14e, { metalness: 0.8 }), 0, 0.02, 0));
+      const lid = new THREE.Group(); lid.position.set(0, 0.025, -0.0375); box.add(lid);
+      lid.add(mesh(new THREE.BoxGeometry(0.1, 0.012, 0.075), std(0x7a2a1a, { roughness: 0.4 }), 0, 0.006, 0.0375));
+      const dancer = new THREE.Group(); dancer.position.y = 0.027; box.add(dancer);
+      dancer.add(mesh(new THREE.ConeGeometry(0.014, 0.03, 8), std(0xff9ad0), 0, 0.015, 0));
+      dancer.add(mesh(new THREE.SphereGeometry(0.007, 8, 6), std(0xf1c7a5), 0, 0.036, 0));
+      const key = mesh(new THREE.BoxGeometry(0.004, 0.02, 0.012), std(0xf2c14e, { metalness: 0.8 }), 0.056, 0, 0); box.add(key);
+      dancer.visible = false;
+      st.play = () => { st.playT = 3.2; };
+      st.tick = (dt) => { st.playT = Math.max(0, (st.playT || 0) - dt); const open = st.playT > 0; lid.rotation.x += ((open ? -1.6 : 0) - lid.rotation.x) * Math.min(1, dt * 6); dancer.visible = lid.rotation.x < -0.6; dancer.rotation.y += dt * 4; if (open) key.rotation.x += dt * 3; };
+      break;
+    }
+    case 'teddy': {
+      const fur = std(0xa0703a, { roughness: 1 }), light = std(0xe0b880, { roughness: 1 });
+      const bear = new THREE.Group(); bear.position.y = 0.08; bear.rotation.y = 0.3; g.add(bear);
+      g.add(mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.06, 8), fur, 0, 0, 0));          // a leg in your fist
+      const body = mesh(new THREE.SphereGeometry(0.045, 12, 10), fur, 0, 0, 0); body.scale.set(1, 1.15, 0.85); bear.add(body);
+      bear.add(mesh(new THREE.SphereGeometry(0.028, 10, 8), light, 0, -0.005, 0.03));
+      const head = mesh(new THREE.SphereGeometry(0.036, 12, 10), fur, 0, 0.07, 0); bear.add(head);
+      for (const s of [-1, 1]) { head.add(mesh(new THREE.SphereGeometry(0.013, 8, 6), fur, s * 0.027, 0.028, 0)); head.add(mesh(new THREE.SphereGeometry(0.005, 6, 4), std(0x111111), s * 0.012, 0.008, 0.032)); bear.add(mesh(new THREE.CapsuleGeometry(0.012, 0.03, 3, 6), fur, s * 0.05, 0.01, 0.01)); }
+      head.add(mesh(new THREE.SphereGeometry(0.014, 8, 6), light, 0, -0.008, 0.03));
+      head.add(mesh(new THREE.SphereGeometry(0.005, 6, 4), std(0x111111), 0, -0.004, 0.044));
+      const bow = mesh(new THREE.BoxGeometry(0.04, 0.012, 0.01), std(0xb51f22), 0, 0.04, 0.03); bear.add(bow);
+      break;
+    }
+    case 'sparkler': {
+      const wire = mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 0.28, 4), std(0x888888, { metalness: 0.7 }), 0, 0.1, 0); g.add(wire);
+      const coat = mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.16, 6), std(0x5a5a52, { roughness: 1 }), 0, 0.16, 0); g.add(coat);
+      const tip = mesh(new THREE.SphereGeometry(0.01, 6, 4), new THREE.MeshBasicMaterial({ color: 0xfff2b0 }), 0, 0.24, 0); g.add(tip);
+      const N = 40, pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), life = new Float32Array(N);
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffe08a, size: 0.006, transparent: true, depthWrite: false })); g.add(pts);
+      let top = 0.24, i0 = 0;
+      st.left = k => { top = 0.08 + 0.16 * k; coat.scale.y = Math.max(0.01, k); coat.position.y = 0.08 + 0.08 * k; tip.position.y = top; tip.visible = pts.visible = k > 0.01; };
+      st.tick = (dt, t) => {
+        for (let n = 0; n < 3; n++) { const j = (i0 = (i0 + 1) % N) * 3; pos[j] = 0; pos[j + 1] = top; pos[j + 2] = 0; const a = Math.random() * 6.3, e = Math.random() * 2 - 1, sp = 0.15 + Math.random() * 0.25; vel[j] = Math.cos(a) * sp; vel[j + 1] = e * sp; vel[j + 2] = Math.sin(a) * sp; life[j / 3] = 0.2 + Math.random() * 0.25; }
+        for (let n = 0; n < N; n++) { const j = n * 3; life[n] -= dt; if (life[n] <= 0) { pos[j + 1] = -9; continue; } vel[j + 1] -= dt * 0.6; pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt; }
+        geo.attributes.position.needsUpdate = true; tip.scale.setScalar(1 + Math.sin(t * 40) * 0.3);
+      };
+      st.light = 0xffd070;
+      break;
+    }
+    case 'marshmallow': {
+      g.add(mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.26, 6), std(0x8a6a42), 0, 0.08, 0));
+      const mm = [];
+      for (let i = 0; i < 3; i++) { const m2 = mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 10), std(i === 2 ? 0xf6efe0 : 0xc8904a, { roughness: 0.9 }), 0, 0.15 + i * 0.034, 0); g.add(m2); mm.push(m2); }
+      st.left = k => { const n = Math.round(k * 3); mm.forEach((m2, i) => m2.visible = i < n); };
+      break;
+    }
+    case 'mistletoe': {
+      g.add(mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.1, 6), std(0xb51f22), 0, 0, 0));        // ribbon handle
+      const bowM = std(0xb51f22);
+      for (const s of [-1, 1]) g.add(mesh(new THREE.TorusGeometry(0.016, 0.006, 4, 8), bowM, s * 0.018, 0.06, 0));
+      const sprig = new THREE.Group(); sprig.position.y = 0.06; g.add(sprig);
+      const leaf = std(0x5a8a3a, { roughness: 0.7, side: THREE.DoubleSide }), berry = std(0xf6f6ea, { roughness: 0.3 });
+      for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; const l = mesh(new THREE.SphereGeometry(0.02, 6, 4), leaf, Math.cos(a) * 0.025, 0.035 + (i % 2) * 0.01, Math.sin(a) * 0.025); l.scale.set(0.5, 1.4, 0.25); l.rotation.z = Math.cos(a) * 0.8; l.rotation.x = -Math.sin(a) * 0.8; sprig.add(l); }
+      for (let i = 0; i < 5; i++) sprig.add(mesh(new THREE.SphereGeometry(0.007, 6, 4), berry, (Math.random() - 0.5) * 0.02, 0.02 + Math.random() * 0.01, (Math.random() - 0.5) * 0.02));
+      st.tick = (dt, t) => { sprig.rotation.z = Math.sin(t * 1.4) * 0.08; };
       break;
     }
   }

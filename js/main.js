@@ -3,6 +3,11 @@ import { Sfx, Music } from './shared/audio.js';
 import { SnowballGame } from './snowball/game.js';
 import { MAPS } from './snowball/maps.js';
 import { MarketGame } from './market/game.js';
+import { TreeGame } from './tree/game.js';
+import { isTouch } from './shared/touch.js';
+import { SledGame, bestTimes, fmtTime } from './sled/game.js';
+import { TRACKS } from './sled/track.js';
+import { SledNet } from './sled/net.js';
 
 const $ = id => document.getElementById(id);
 const DEFAULTS = { map: 'park', mode: 'ffa', allies: 3, enemies: 4, bots: 5, maxCold: 5, lives: 3, difficulty: 'normal', sensitivity: 1, pixelLines: 540 };
@@ -47,6 +52,8 @@ document.querySelectorAll('.card.live').forEach(c => c.onclick = () => {
   Sfx.play('click');
   if (c.dataset.game === 'snowball') { renderLobby(); show('sb-lobby'); }
   if (c.dataset.game === 'market') launchMarket();
+  if (c.dataset.game === 'tree') launchTree();
+  if (c.dataset.game === 'sled') openSledLobby();
 });
 
 // ---------- Snowball Fight lobby ----------
@@ -62,7 +69,7 @@ function renderLobby() {
   segs('mode-pick', 'mode'); segs('diff-pick', 'difficulty'); segs('pix-pick', 'pixelLines', Number);
   $('team-opts').classList.toggle('hidden', settings.mode !== 'teams');
   $('ffa-opts').classList.toggle('hidden', settings.mode === 'teams');
-  document.querySelectorAll('.stepper').forEach(st => {
+  document.querySelectorAll('#sb-lobby .stepper').forEach(st => {
     const k = st.dataset.k, min = +st.dataset.min, max = +st.dataset.max;
     st.innerHTML = `<button>−</button><span>${settings[k]}</span><button>+</button>`;
     const [minus, plus] = st.querySelectorAll('button');
@@ -81,35 +88,114 @@ $('sens').oninput = e => { settings.sensitivity = +e.target.value; save(); };
 $('lobby-back').onclick = () => { Sfx.play('click'); show('hub'); };
 $('lobby-start').onclick = () => { Sfx.play('click'); launch(); };
 
-function launch() {
+// Start a game: on a phone / tablet there's no mouse lock, the touch controls take over (shared/touch.js).
+function startGame(make, vol) {
   if (game) { game.dispose(); game = null; }
   show('game');
-  Music.setVolume(0.1);
-  game = new SnowballGame({ ...settings }, () => {});
+  Music.setVolume(vol);
+  document.body.classList.toggle('touch-on', isTouch());
+  game = make();
   window.__game = game;
-  if (new URLSearchParams(location.search).has('nolock')) game.setPaused(false); // automated tests
+  if (new URLSearchParams(location.search).has('nolock') || isTouch()) game.setPaused(false); // automated tests / touch
   else game.canvas.requestPointerLock();
 }
+const resume = () => { if (!game) return; if (isTouch()) game.setPaused(false); else game.canvas.requestPointerLock(); };
+function launch() { startGame(() => new SnowballGame({ ...settings }, () => {}), 0.1); }
 // Christmas Market: no lobby, straight in (uses the Snowball Fight pixel size + mouse speed settings).
-function launchMarket() {
+function launchMarket() { startGame(() => new MarketGame({ pixelLines: settings.pixelLines, sensitivity: settings.sensitivity, onLink }), 0.16); }
+// Christmas Tree: no lobby either; the tree is saved in this browser.
+function launchTree() { startGame(() => new TreeGame({ pixelLines: settings.pixelLines, sensitivity: settings.sensitivity }), 0.16); }
+// The market's Cosy Cottage door and Sled Hill sign open the other games.
+function onLink(kind) {
+  if (kind === 'tree') launchTree();
+  if (kind === 'sled') { if (game) { game.dispose(); game = null; } Music.setVolume(0.32); openSledLobby(); }
+}
+
+// ---------- Sled Race lobby ----------
+const sled = { track: 'bunny', mode: 'race', bots: 3, difficulty: 'normal', server: '', room: 'christmas', name: 'Sledder', ...JSON.parse(localStorage.getItem('sled_settings') || '{}') };
+const saveSled = () => localStorage.setItem('sled_settings', JSON.stringify(sled));
+const net = new SledNet();
+function sledCardBest() {
+  const b = bestTimes(), n = Object.keys(b).length;
+  $('sled-card-best').textContent = n ? `${n} best time${n > 1 ? 's' : ''}` : '';
+}
+function openSledLobby() { renderSledLobby(); show('sl-lobby'); }
+function renderSledLobby() {
+  const best = bestTimes();
+  const tp = $('sl-track-pick'); tp.innerHTML = '';
+  for (const T of TRACKS) {
+    const b = document.createElement('button');
+    b.className = 'map-opt' + (sled.track === T.id ? ' sel' : '');
+    const ghost = localStorage.getItem('sled_ghost_' + T.id) ? ' · ghost saved' : '';
+    b.innerHTML = `<b>${T.name}</b> <small>${T.blurb}<br>${best[T.id] ? `Best time: <b style="font-size:13px">${fmtTime(best[T.id])}</b>${ghost}` : 'No best time yet'}</small>`;
+    b.onclick = () => { sled.track = T.id; saveSled(); Sfx.play('click'); net.setTrack(T.id); renderSledLobby(); };
+    tp.appendChild(b);
+  }
+  const seg = (id, key) => $(id).querySelectorAll('button').forEach(b => {
+    b.classList.toggle('sel', b.dataset.v === sled[key]);
+    b.onclick = () => { sled[key] = b.dataset.v; saveSled(); Sfx.play('click'); renderSledLobby(); };
+  });
+  seg('sl-mode-pick', 'mode'); seg('sl-diff-pick', 'difficulty');
+  $('sl-race-opts').classList.toggle('hidden', sled.mode !== 'race');
+  $('sl-online-opts').classList.toggle('hidden', sled.mode !== 'online');
+  $('sl-mode-note').textContent = sled.mode === 'race' ? 'Race computer sledders down the hill.'
+    : sled.mode === 'ghost' ? (localStorage.getItem('sled_ghost_' + sled.track) ? 'Race a see-through copy of your best run on this track.' : 'No ghost on this track yet: finish a run and your best one becomes the ghost.')
+    : 'Race friends over the internet. Needs the sled server (tools/sled_server.mjs) running somewhere; it is not set up yet.';
+  document.querySelectorAll('#sl-lobby .stepper').forEach(st => {
+    const k = st.dataset.k, min = +st.dataset.min, max = +st.dataset.max;
+    st.innerHTML = `<button>−</button><span>${sled[k]}</span><button>+</button>`;
+    const [minus, plus] = st.querySelectorAll('button');
+    minus.onclick = () => { sled[k] = Math.max(min, sled[k] - 1); saveSled(); Sfx.play('click'); renderSledLobby(); };
+    plus.onclick = () => { sled[k] = Math.min(max, sled[k] + 1); saveSled(); Sfx.play('click'); renderSledLobby(); };
+  });
+  $('sl-server').value = sled.server; $('sl-room').value = sled.room; $('sl-name').value = sled.name;
+  $('sl-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: net.isHost ? 'Connected (you are the host: you pick the track and start)' : 'Connected (the host picks the track and starts)', error: 'Could not connect' }[net.status];
+  $('sl-players').textContent = net.status === 'online' ? 'In the room: ' + [...net.players.values()].map(p => p.name).join(', ') : '';
+  $('sl-start').disabled = sled.mode === 'online' && !(net.status === 'online' && net.isHost);
+  $('sl-start').textContent = sled.mode === 'online' ? (net.status === 'online' && !net.isHost ? 'Waiting for the host...' : 'Start online race') : 'Start race';
+  sledCardBest();
+}
+for (const [id, k] of [['sl-server', 'server'], ['sl-room', 'room'], ['sl-name', 'name']]) $(id).oninput = e => { sled[k] = e.target.value.trim(); saveSled(); };
+$('sl-connect').onclick = () => {
+  if (!sled.server) { $('sl-net-status').textContent = 'Type the server address first (ws://... or wss://...)'; return; }
+  net.connect(sled.server, sled.room, sled.name || 'Sledder', '#c0392b');
+};
+net.on.change = () => { if (!$('sl-lobby').classList.contains('hidden')) renderSledLobby(); };
+net.on.error = msg => { $('sl-net-status').textContent = msg; };
+net.on.track = id => { if (TRACKS.some(t => t.id === id)) { sled.track = id; if (!$('sl-lobby').classList.contains('hidden')) renderSledLobby(); } };
+net.on.start = () => launchSled('online');
+$('sl-back').onclick = () => { Sfx.play('click'); show('hub'); };
+$('sl-start').onclick = () => { Sfx.play('click'); if (sled.mode === 'online') net.go(); else launchSled(); };
+function launchSled(mode = sled.mode) {
   if (game) { game.dispose(); game = null; }
   show('game');
-  Music.setVolume(0.16);
-  game = new MarketGame({ pixelLines: settings.pixelLines, sensitivity: settings.sensitivity });
+  Music.setVolume(0.14);
+  document.body.classList.toggle('touch-on', isTouch());
+  game = new SledGame({ track: sled.track, mode, bots: sled.bots, difficulty: sled.difficulty, pixelLines: settings.pixelLines, net: mode === 'online' ? net : null, onAgain: () => launchSled(mode) });
   window.__game = game;
-  if (new URLSearchParams(location.search).has('nolock')) game.setPaused(false);
-  else game.canvas.requestPointerLock();
+  game.setPaused(false);
 }
-$('mk-resume').onclick = () => game && game.canvas.requestPointerLock();
+$('sl-resume').onclick = () => game && game.setPaused(false);
+$('sl-restart').onclick = () => launchSled(game ? game.opts.mode : sled.mode);
+$('sl-quit').onclick = () => leaveGame('sled');
+$('sl-again').onclick = () => launchSled(game ? game.opts.mode : sled.mode);
+$('sl-ghostbtn').onclick = () => { sled.mode = 'ghost'; saveSled(); launchSled('ghost'); };
+$('sl-res-lobby').onclick = () => leaveGame('sled');
+$('sl-res-menu').onclick = () => leaveGame('hub');
+sledCardBest();
+$('mk-resume').onclick = resume;
+$('tr-resume').onclick = resume;
+$('tr-quit').onclick = () => leaveGame('hub');
+$('tr-clear').onclick = () => { if (game && game.clearTree && confirm('Take every decoration off the tree?')) game.clearTree(); };
 $('mk-quit').onclick = () => leaveGame('hub');
 
 function leaveGame(to) {
   if (game) { game.dispose(); game = null; }
   Music.setVolume(0.32);
-  if (to === 'lobby') { renderLobby(); show('sb-lobby'); } else show('hub');
+  if (to === 'lobby') { renderLobby(); show('sb-lobby'); } else if (to === 'sled') openSledLobby(); else { sledCardBest(); show('hub'); }
 }
 
-$('pause-resume').onclick = () => game && game.canvas.requestPointerLock();
+$('pause-resume').onclick = resume;
 $('pause-restart').onclick = () => launch();
 $('pause-quit').onclick = () => leaveGame('lobby');
 $('res-again').onclick = () => launch();
@@ -123,4 +209,6 @@ if (q.get('play') === 'snowball') {
   for (const k of ['bots', 'allies', 'enemies', 'maxCold', 'lives']) if (q.get(k)) settings[k] = +q.get(k);
   launch();
 } else if (q.get('play') === 'market') launchMarket();
+else if (q.get('play') === 'tree') launchTree();
+else if (q.get('play') === 'sled') { for (const k of ['track', 'mode', 'difficulty']) if (q.get(k)) sled[k] = q.get(k); if (q.get('bots')) sled.bots = +q.get('bots'); launchSled(); }
 else show('hub');

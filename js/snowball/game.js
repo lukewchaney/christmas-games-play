@@ -6,6 +6,8 @@ import { World, MAPS, DUG_H } from './maps.js';
 import { makeShovel } from '../shared/shovel.js';
 import { makeGloveArm } from '../shared/glove.js';
 import { PixelPass } from '../shared/pixel.js';
+import { skate } from '../shared/ice.js';
+import { TouchControls, isTouch } from '../shared/touch.js';
 import { initNpc, updateNpc, npcOnHit } from './npc.js';
 
 export const CFG = {
@@ -326,6 +328,7 @@ export class SnowballGame {
       this.selectSlot(p, (p.slot + (e.deltaY > 0 ? 1 : 2)) % 3);
     };
     this.onLockChange = () => {
+      if (this.touch) return;
       const locked = document.pointerLockElement === c;
       if (!locked && this.state !== 'over') this.setPaused(true);
       if (locked) this.setPaused(false);
@@ -338,12 +341,25 @@ export class SnowballGame {
     document.addEventListener('wheel', this.onWheel, { passive: true });
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('contextmenu', this.onContext);
+    if (isTouch()) {          // phone / tablet: arrow pad, jump/crouch button, Throw + Make buttons (shared/touch.js)
+      const p = this.player;
+      this.touch = new TouchControls({
+        onLook: (dx, dy) => { const s = 0.0022 * this.opts.sensitivity; p.yaw -= dx * s; p.pitch = clamp(p.pitch - dy * s, -1.45, 1.45); },
+        onJump: () => { if (p.crouch) p.crouch = false; else p.wantJump = true; }, onCrouch: () => { p.crouch = !p.crouch; },
+        onPrimary: d => { if (!d) return; Sfx.unlock(); if (p.eliminated) this.spectate++; else this.primary(p); },
+        onSecondary: d => { if (d && !p.eliminated) this.secondary(p); },
+        onPause: () => this.setPaused(true),
+        labels: { primary: 'Throw', secondary: 'Make' },
+        extra: [{ label: 'Switch', on: () => this.selectSlot(p, (p.slot + 1) % 3) }, { label: 'Turn fort', on: () => { this.dugRot = (this.dugRot + 1) % 4; } }, { label: 'Scores', on: () => { this.showScores = !this.showScores; } }],
+      });
+    }
   }
 
   setPaused(p) {
     this.paused = p;
     this.$('sb-pause').classList.toggle('hidden', !p);
     this.keys.clear();
+    if (this.touch) this.touch.show(!p);
   }
 
   selectSlot(f, n) {
@@ -580,8 +596,9 @@ export class SnowballGame {
 
     // player intent
     if (!p.out && live) {
-      const f = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-      const s = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+      const tm = this.touch ? this.touch.move : { f: 0, s: 0 };
+      const f = clamp((this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) + tm.f, -1, 1);
+      const s = clamp((this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + tm.s, -1, 1);
       const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
       p.wish.set(fx * f + rx * s, 0, fz * f + rz * s);
       if (p.wish.lengthSq() > 1) p.wish.normalize();
@@ -630,9 +647,13 @@ export class SnowballGame {
     if (f.action === 'gather' || f.action === 'build') speed *= 0.25;
     if (!live) speed = 0;
     const tx = f.wish.x * speed, tz = f.wish.z * speed;
-    const acc = (f.onGround ? CFG.accel : CFG.airAccel) * dt;
-    const dvx = tx - f.vel.x, dvz = tz - f.vel.z, dl = Math.hypot(dvx, dvz);
-    if (dl > 0) { const k = Math.min(1, acc / dl); f.vel.x += dvx * k; f.vel.z += dvz * k; }
+    f.skating = f.onGround && this.world.onIce(f.pos.x, f.pos.z);
+    if (f.skating) skate(f.vel, live ? f.wish.x : 0, live ? f.wish.z : 0, dt, f.crouch ? 0.5 : speed / CFG.walk);   // glide on the ice
+    else {
+      const acc = (f.onGround ? CFG.accel : CFG.airAccel) * dt;
+      const dvx = tx - f.vel.x, dvz = tz - f.vel.z, dl = Math.hypot(dvx, dvz);
+      if (dl > 0) { const k = Math.min(1, acc / dl); f.vel.x += dvx * k; f.vel.z += dvz * k; }
+    }
     if (f.wantJump) { if (f.onGround && !f.out && live) { f.vel.y = CFG.jumpV; f.onGround = false; if (f.isPlayer) Sfx.play('jump'); } f.wantJump = false; }
     f.vel.y -= CFG.gravity * dt;
     const prevY = f.pos.y;
@@ -950,6 +971,7 @@ export class SnowballGame {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    if (this.touch) this.touch.dispose();
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);

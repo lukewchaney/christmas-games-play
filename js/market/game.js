@@ -10,6 +10,8 @@ import { PixelPass } from '../shared/pixel.js';
 import { buildMarket, HALF, treeR } from './build.js';
 import { NavGrid } from './nav.js';
 import { ITEMS, makeHeld, makeNpcHeld } from './held.js';
+import { skate } from '../shared/ice.js';
+import { TouchControls, isTouch } from '../shared/touch.js';
 
 const CFG = { walk: 3.4, run: 6.0, accel: 30, airAccel: 8, jumpV: 5.0, gravity: 14, eye: 1.62, radius: 0.34, reach: 3.2 };
 const COATS = [0xc0392b, 0x23804c, 0x2f6fd0, 0x8e44ad, 0xe67e22, 0x16a085, 0xd4ac0d, 0x6d7b8d, 0xc2185b, 0x795548, 0x34495e, 0x9b2d2d, 0x2c3e50, 0xa0522d];
@@ -31,7 +33,7 @@ export class MarketGame {
     this.paused = true; this.time = 0;
     this._hud = {};
     this.tmpO = V(); this.tmpD = V();
-    this.player = { pos: new THREE.Vector3(0, 0, 27), vel: V(), yaw: 0, pitch: -0.05, onGround: true, wantJump: false, seat: null, stepT: 0, bob: 0 };
+    this.player = { pos: new THREE.Vector3(0, 0, 26), vel: V(), yaw: 0, pitch: -0.05, onGround: true, wantJump: false, seat: null, stepT: 0, bob: 0 };
     this.held = null; this.useT = 0; this.useDur = 0; this.getT = 0;
     this.toastT = 0; this.sayT = 0;
     this.setupRenderer();
@@ -159,15 +161,23 @@ export class MarketGame {
     // shoppers wandering between the stalls, the tree, the carousel, the singers and the fires
     this.shoppers = [];
     const kinds = ['mug', 'mug', 'lantern', 'apple', 'bag', null, null, null];
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 34; i++) {
       const kid = i % 6 === 5, P = person({ kid });
       w.scene.add(P.root);
       const held = pick(kinds); if (held) P.hand.add(makeNpcHeld(held));
       let p = null;
-      for (let t = 0; t < 50 && !p; t++) { const x = (Math.random() - 0.5) * 60, z = (Math.random() - 0.5) * 60; if (this.nav.free(x, z) && Math.hypot(x - this.player.pos.x, z - this.player.pos.z) > 4) p = { x, z }; }
+      for (let t = 0; t < 50 && !p; t++) { const x = (Math.random() - 0.5) * (HALF * 2 - 10), z = (Math.random() - 0.5) * (HALF * 2 - 10); if (this.nav.free(x, z) && !w.onIce(x, z) && Math.hypot(x - this.player.pos.x, z - this.player.pos.z) > 4) p = { x, z }; }
       const sh = { P, kid, held, pos: new THREE.Vector3(p.x, 0, p.z), vel: V(), yaw: Math.random() * 6, speed: kid ? 1.5 : 1.0 + Math.random() * 0.5,
         path: null, goal: null, waitT: Math.random() * 3, animT: Math.random() * 6, stuckT: 0, lastD: 0, pose: 'idle' };
       this.shoppers.push(sh);
+    }
+    // skaters going round the rink
+    this.skaters = [];
+    const rk = w.rink;
+    for (let i = 0; i < 6; i++) {
+      const kid = i % 3 === 2, P = person({ kid });
+      w.scene.add(P.root);
+      this.skaters.push({ P, kid, a: i / 6 * Math.PI * 2 + Math.random() * 0.4, speed: (0.35 + Math.random() * 0.2) * (i % 4 === 3 ? -1 : 1), rx: rk.hx - 2 - Math.random() * 2.5, rz: rk.hz - 1.6 - Math.random() * 1.6, pos: new THREE.Vector3(), phase: Math.random() * 6 });
     }
   }
 
@@ -184,7 +194,7 @@ export class MarketGame {
     if (r < 0.72) { const c = w.carousel, a = Math.PI * (0.5 + Math.random()), d = c.R + 1.8; const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d; return [x, z, faceTo(x, z, c.x, c.z), 6 + Math.random() * 8, 'look']; }
     if (r < 0.82) { const s = w.singersAt; const x = s.x + (Math.random() - 0.5) * 7, z = s.z + 4.5 + Math.random() * 2.5; return [x, z, faceTo(x, z, s.x, s.z), 10 + Math.random() * 12, 'look']; }
     if (r < 0.92) { const f = pick(w.fires), a = Math.random() * Math.PI * 2; const x = f.x + Math.cos(a) * 1.5, z = f.z + Math.sin(a) * 1.5; return [x, z, faceTo(x, z, f.x, f.z), 8 + Math.random() * 10, 'warm']; }
-    const x = (Math.random() - 0.5) * 56, z = (Math.random() - 0.5) * 56; return [x, z, null, 1 + Math.random() * 3, 'idle'];
+    const x = (Math.random() - 0.5) * (HALF * 2 - 12), z = (Math.random() - 0.5) * (HALF * 2 - 12); return [x, z, null, 1 + Math.random() * 3, 'idle'];
   }
 
   // ---------- input ----------
@@ -209,10 +219,10 @@ export class MarketGame {
     this.onMouseDown = e => {
       if (document.pointerLockElement !== c) { c.requestPointerLock(); return; }
       Sfx.unlock();
-      if (e.button === 0) this.useHeld();
+      if (e.button === 0) { if (this.aim && (this.aim.kind === 'cross' || this.aim.kind === 'door')) this.interact(); else this.useHeld(); }
       if (e.button === 2) this.interact();
     };
-    this.onLockChange = () => this.setPaused(document.pointerLockElement !== c);
+    this.onLockChange = () => { if (!this.touch) this.setPaused(document.pointerLockElement !== c); };
     this.onContext = e => e.preventDefault();
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
@@ -220,12 +230,25 @@ export class MarketGame {
     c.addEventListener('mousedown', this.onMouseDown);
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('contextmenu', this.onContext);
+    if (isTouch()) {          // phone / tablet controls (shared/touch.js): double-tap the centre button puts away what you hold
+      const p = this.player;
+      this.touch = new TouchControls({
+        onLook: (dx, dy) => { const s = 0.0022 * (this.opts.sensitivity || 1); p.yaw -= dx * s; p.pitch = clamp(p.pitch - dy * s, -1.45, 1.45); },
+        onJump: () => { if (p.seat) this.standUp(); else p.wantJump = true; },
+        onCrouch: () => { if (this.held) { this.toast('You tuck the ' + this.held.info.name + ' away.'); this.setHeld(null); } },
+        onPrimary: d => { if (!d) return; Sfx.unlock(); if (this.aim && (this.aim.kind === 'cross' || this.aim.kind === 'door')) this.interact(); else this.useHeld(); },
+        onSecondary: d => { if (d) { Sfx.unlock(); this.interact(); } },
+        onPause: () => this.setPaused(true),
+        labels: { primary: 'Use', secondary: 'Buy / Sit' },
+      });
+    }
   }
 
   setPaused(p) {
     this.paused = p;
     this.$('mk-pause').classList.toggle('hidden', !p);
     this.keys.clear();
+    if (this.touch) this.touch.show(!p);
     if (p) Carol.setLevel(0);
   }
 
@@ -234,6 +257,21 @@ export class MarketGame {
     const p = this.player, w = this.world;
     const o = this.tmpO.copy(this.camera.position), d = this.camera.getWorldDirection(this.tmpD);
     if (p.seat) return { kind: 'seat', text: p.seat.kind === 'carousel' ? 'Get off the carousel' : 'Stand up' };
+    // the golden cross on the altar: look at it from close by
+    const ac = w.altarCross;
+    if (ac) {
+      const vx = ac.pos.x - o.x, vy = ac.pos.y - o.y, vz = ac.pos.z - o.z, t = vx * d.x + vy * d.y + vz * d.z;
+      if (t > 0 && t < 4.2) { const mx = vx - d.x * t, my = vy - d.y * t, mz = vz - d.z * t; if (mx * mx + my * my + mz * mz < ac.r * ac.r) return { kind: 'cross', text: 'Discover the true meaning of Christmas?' }; }
+    }
+    const nd = w.nativityDoor;
+    if (nd && Math.hypot(nd.x - o.x, nd.z - o.z) < 3.2) {
+      const vx = nd.x - o.x, vz = nd.z - o.z, dd = Math.hypot(vx, vz) || 1;
+      if ((vx * d.x + vz * d.z) / (dd * (Math.hypot(d.x, d.z) || 1)) > 0.55) return { kind: 'door', text: 'Go back through the door to the church' };
+    }
+    for (const L of w.links) {
+      const vx = L.x - o.x, vz = L.z - o.z, dd = Math.hypot(vx, vz);
+      if (dd < L.r && (vx * d.x + vz * d.z) / ((dd || 1) * (Math.hypot(d.x, d.z) || 1)) > 0.5) return { kind: 'link', link: L, text: L.text };
+    }
     const hit = w.raycast(o, d, CFG.reach + 0.6);
     if (hit && hit.box && hit.box.stall && hit.t < CFG.reach + 0.3) {
       const s = this.stalls.find(q => q.box === hit.box);
@@ -264,6 +302,9 @@ export class MarketGame {
     const t = this.aim, p = this.player;
     if (!t) return;
     if (t.kind === 'seat') return this.standUp();
+    if (t.kind === 'cross') return this.teleport('nativity');
+    if (t.kind === 'door') return this.teleport('church');
+    if (t.kind === 'link') { if (this.opts.onLink) { Sfx.play('door'); this.opts.onLink(t.link.kind); } return; }
     if (t.kind === 'stall') {
       const s = t.stall, info = s.info;
       s.keeper.wave = 1.6;
@@ -310,12 +351,29 @@ export class MarketGame {
     p.vel.set(0, 0, 0); p.seat = null;
   }
 
+  // Fade to white, move, fade back.
+  teleport(to) {
+    if (this.fadeT > 0) return;
+    this.fadeT = 2.4; this.fadeTo = to; this.fadeDone = false;
+    Sfx.play(to === 'nativity' ? 'chime' : 'door');
+  }
+  doTeleport(to) {
+    const p = this.player, w = this.world;
+    p.vel.set(0, 0, 0); p.seat = null;
+    if (to === 'nativity') { p.pos.set(w.nativityAt.x, 0, w.nativityAt.z); p.yaw = 0; p.pitch = 0.05; this.toast('The first Christmas', 'For unto you is born this day a Saviour, which is Christ the Lord. (Luke 2:11)', 7); this.inNativity = true; }
+    else { p.pos.copy(w.churchAisle); p.yaw = 0; p.pitch = 0; this.inNativity = false; }
+  }
+
   useHeld() {
     if (this.paused || !this.held || this.useT > 0 || this.getT > 0.2) return;
     const h = this.held, k = h.kind;
-    this.useDur = k === 'snowglobe' ? 0.8 : k === 'lantern' || k === 'ornament' ? 2.2 : 1.1;
+    this.useDur = k === 'snowglobe' || k === 'bell' ? 0.8 : k === 'lantern' || k === 'ornament' || k === 'mistletoe' ? 2.2 : k === 'musicbox' ? 3.2 : k === 'teddy' ? 1.4 : k === 'sparkler' ? 1.6 : 1.1;
     this.useT = this.useDur;
     if (k === 'snowglobe') { h.st.shake(); Sfx.play('shake'); }
+    if (k === 'bell') { h.st.ring(); Sfx.play('jingle'); }
+    if (k === 'musicbox') { h.st.play(); Sfx.play('musicbox'); }
+    if (k === 'teddy') Sfx.play('hug');
+    if (k === 'sparkler') Sfx.play('fizz');
     this.useDone = false;
   }
 
@@ -348,14 +406,19 @@ export class MarketGame {
       if (p.seat.kind === 'carousel') { p.yaw += c.speed * dt; }
       p.vel.set(0, 0, 0);
     } else {
-      const f = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-      const s = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+      const tm = this.touch ? this.touch.move : { f: 0, s: 0 };
+      const f = clamp((this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) + tm.f, -1, 1);
+      const s = clamp((this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) + tm.s, -1, 1);
       const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
       const wish = this.tmpD.set(fx * f + rx * s, 0, fz * f + rz * s); if (wish.lengthSq() > 1) wish.normalize();
       const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? CFG.run : CFG.walk;
-      const acc = (p.onGround ? CFG.accel : CFG.airAccel) * dt;
-      const dvx = wish.x * speed - p.vel.x, dvz = wish.z * speed - p.vel.z, dl = Math.hypot(dvx, dvz);
-      if (dl > 0) { const k = Math.min(1, acc / dl); p.vel.x += dvx * k; p.vel.z += dvz * k; }
+      p.skating = p.onGround && w.onIce(p.pos.x, p.pos.z);
+      if (p.skating) skate(p.vel, wish.x, wish.z, dt);           // glide on the rink
+      else {
+        const acc = (p.onGround ? CFG.accel : CFG.airAccel) * dt;
+        const dvx = wish.x * speed - p.vel.x, dvz = wish.z * speed - p.vel.z, dl = Math.hypot(dvx, dvz);
+        if (dl > 0) { const k = Math.min(1, acc / dl); p.vel.x += dvx * k; p.vel.z += dvz * k; }
+      }
       if (p.wantJump && p.onGround) { p.vel.y = CFG.jumpV; p.onGround = false; Sfx.play('jump'); }
       p.wantJump = false;
       p.vel.y -= CFG.gravity * dt;
@@ -367,7 +430,7 @@ export class MarketGame {
       const floor = w.floorAt(p.pos.x, p.pos.z, CFG.radius, Math.max(prevY, p.pos.y) + 0.38);
       if (p.pos.y <= floor) { p.pos.y = floor; if (p.vel.y < 0) p.vel.y = 0; p.onGround = true; } else p.onGround = p.pos.y - floor < 0.03;
       const sp = Math.hypot(p.vel.x, p.vel.z);
-      if (p.onGround && sp > 1) { p.stepT -= dt * sp / 2.0; if (p.stepT <= 0) { p.stepT = 1; Sfx.play('step'); } }
+      if (p.onGround && sp > 1 && !p.skating) { p.stepT -= dt * sp / 2.0; if (p.stepT <= 0) { p.stepT = 1; Sfx.play('step'); } }
       if (p.onGround) p.bob += dt * sp * 1.9;
     }
 
@@ -381,24 +444,39 @@ export class MarketGame {
         if (!this.useDone && k > 0.5) {
           this.useDone = true;
           if (h.kind === 'cocoa' || h.kind === 'cider') Sfx.play('sip');
-          else if (['gingerbread', 'candycane', 'toffeeapple', 'chestnuts'].includes(h.kind)) Sfx.play('crunch');
+          else if (['gingerbread', 'candycane', 'toffeeapple', 'chestnuts', 'waffle', 'bratwurst', 'cottoncandy', 'marshmallow'].includes(h.kind)) Sfx.play('crunch');
           if (h.uses !== Infinity) { h.uses--; h.st.left(h.uses / h.info.uses); }
         }
         if (this.useT <= 0 && h.uses <= 0) { this.toast(h.info.done || 'All gone!'); this.setHeld(null); }
       }
       if (this.held) this.held.st.tick(dt, this.time);
     }
-    const lit = this.held && this.held.kind === 'lantern';
-    this.lanternLight.intensity = lit ? 4 + Math.sin(this.time * 13) * 0.3 : 0;
+    const lit = this.held && (this.held.kind === 'lantern' || this.held.kind === 'sparkler');
+    if (lit) this.lanternLight.color.setHex(this.held.kind === 'sparkler' ? 0xffe0a0 : 0xff9a4a);
+    this.lanternLight.intensity = lit ? (this.held.kind === 'sparkler' ? 3 + Math.random() * 1.5 : 4 + Math.sin(this.time * 13) * 0.3) : 0;
     this.lanternLight.position.set(p.pos.x - Math.sin(p.yaw - 0.5) * 0.6, (p.seat ? 1.4 : p.pos.y + 1.5), p.pos.z - Math.cos(p.yaw - 0.5) * 0.6);
     this.vLantern.intensity = lit ? 1.2 : 0;
 
+    // inside the church the moonlight fades and the chandeliers glow; the candles flicker
+    const ci = w.churchInside, inside = p.pos.x > ci.x0 && p.pos.x < ci.x1 && p.pos.z > ci.z0 && p.pos.z < ci.z1;
+    this.inChurch = clamp((this.inChurch || 0) + (inside ? 1 : -1) * dt * 2.5, 0, 1);
+    const kIn = this.inChurch, sc = this.scene.userData;
+    sc.moon.intensity = 0.9 * (1 - kIn * 0.85); sc.hemi.intensity = 0.9 * (1 - kIn * 0.6);
+    w.churchLights.forEach((l, i) => { l.intensity = kIn * (i < 2 ? 26 : 12) * (1 + Math.sin(this.time * 9 + i) * 0.04); });
+    if (kIn > 0) w.churchFlames.forEach((f, i) => { f.scale.y = 1.6 + Math.sin(this.time * 13 + i * 1.7) * 0.35; });
+    if (w.altarCross) w.altarCross.mat.emissiveIntensity = this.aim && this.aim.kind === 'cross' ? 1.4 + Math.sin(this.time * 4) * 0.3 : 0.7;
+    if (this.fadeT > 0) {
+      this.fadeT -= dt;
+      if (!this.fadeDone && this.fadeT < 1.2) { this.fadeDone = true; this.doTeleport(this.fadeTo); }
+      const k = this.fadeT > 1.2 ? (2.4 - this.fadeT) / 1.2 : this.fadeT / 1.2;
+      this.$('mk-fade').style.opacity = clamp(k * 1.4, 0, 1);
+    }
     this.updatePeople(dt);
     this.snowfall.update(dt, this.camera.position);
 
     // carol singers: louder as you get close; the music box gets quieter
     const sd = Math.hypot(p.pos.x - w.singersAt.x, p.pos.z - w.singersAt.z);
-    const near = clamp(1 - (sd - 3) / 24, 0, 1);
+    const near = this.inNativity ? 0.25 : clamp(1 - (sd - 3) / 24, 0, 1);
     Carol.setLevel(Math.pow(near, 1.6) * 0.9);
     Music.setVolume(0.16 * (1 - near * 0.85));
   }
@@ -446,6 +524,19 @@ export class MarketGame {
       S.P.upper.rotation.z = Math.sin(t * 1.9 + S.phase) * 0.06;
       S.P.hips.position.y = 0.8 + Math.abs(Math.sin(t * 1.9 + S.phase)) * 0.015;
       void i;
+    }
+    // skaters glide round the rink in a loop
+    const rk = this.world.rink;
+    for (const S of this.skaters) {
+      S.a += S.speed * dt * (6 / (S.rx + S.rz));
+      const x = rk.x + Math.cos(S.a) * S.rx, z = rk.z + Math.sin(S.a) * S.rz;
+      const dx = -Math.sin(S.a) * S.rx * Math.sign(S.speed), dz = Math.cos(S.a) * S.rz * Math.sign(S.speed);
+      S.pos.set(x, 0, z); this.pushApart(p.pos, S.pos, 0.6, 1);
+      const P = S.P; P.root.position.set(x, 0.05, z); P.root.rotation.y = Math.atan2(-dx, -dz);
+      const k2 = Math.sin(t * 2.4 + S.phase);
+      P.legL.rotation.x = Math.max(0, k2) * 0.35; P.legR.rotation.x = Math.max(0, -k2) * 0.35;
+      P.legL.rotation.z = -Math.max(0, k2) * 0.3; P.legR.rotation.z = Math.max(0, -k2) * 0.3;
+      P.armL.rotation.z = -0.5; P.armR.rotation.z = 0.5; P.upper.rotation.x = 0.25; P.upper.rotation.z = k2 * 0.08;
     }
     // shoppers
     for (const sh of this.shoppers) {
@@ -524,6 +615,11 @@ export class MarketGame {
       if (kind === 'cocoa' || kind === 'cider') { rig.position.x -= s * 0.15; rig.position.y += s * 0.1; rig.position.z += s * 0.1; rig.rotation.x = s * 0.7; }
       else if (kind === 'snowglobe') { rig.position.x -= Math.min(1, k * 4) * 0.08 * (1 - k); rig.position.y += Math.sin(k * Math.PI * 6) * 0.04 * (1 - k) + s * 0.04; rig.rotation.z = Math.sin(k * Math.PI * 6) * 0.15 * (1 - k); }
       else if (kind === 'lantern') { const u = Math.min(1, Math.sin(k * Math.PI) * 1.6); rig.position.y += u * 0.16; rig.position.x -= u * 0.06; rig.position.z -= u * 0.08; }
+      else if (kind === 'bell') { rig.position.y += Math.sin(k * Math.PI * 8) * 0.03 * (1 - k); rig.rotation.z = Math.sin(k * Math.PI * 8) * 0.25 * (1 - k); }
+      else if (kind === 'musicbox') { const u = Math.min(1, Math.sin(k * Math.PI) * 2); rig.position.x -= u * 0.12; rig.position.y += u * 0.08; rig.position.z += u * 0.08; }
+      else if (kind === 'teddy') { const u = Math.min(1, Math.sin(k * Math.PI) * 1.8); rig.position.x -= u * 0.2; rig.position.y += u * 0.02; rig.position.z += u * 0.3; rig.rotation.z = u * 0.3; }
+      else if (kind === 'sparkler') { rig.position.x += Math.sin(k * Math.PI * 4) * 0.12; rig.position.y += Math.sin(k * Math.PI * 8) * 0.05 + s * 0.08; }
+      else if (kind === 'mistletoe') { const u = Math.min(1, Math.sin(k * Math.PI) * 1.6); rig.position.y += u * 0.25; rig.position.x -= u * 0.1; rig.position.z -= u * 0.05; }
       else if (kind === 'ornament') { const u = Math.min(1, Math.sin(k * Math.PI) * 1.6); rig.position.x -= u * 0.17; rig.position.y += u * 0.16; rig.position.z += u * 0.12; }
       else { rig.position.x -= s * 0.14; rig.position.y += s * 0.08; rig.position.z += s * 0.12; rig.rotation.x = s * 0.3; }
     }
@@ -545,13 +641,14 @@ export class MarketGame {
     if ((this.toastT -= dt) <= 0) this.$('mk-toast').classList.remove('show');
     if ((this.sayT -= dt) <= 0) this.$('mk-say').classList.remove('show');
     const a = this.aim;
-    let prompt = a ? `<b>E</b> ${a.text}` : '';
+    let prompt = a ? (a.kind === 'cross' ? `<span class="cross-q">${a.text}</span><br><span class="sub"><b>Click</b> or <b>E</b></span>` : `<b>E</b> ${a.text}`) : '';
     if (this.held && !(a && a.kind === 'seat')) prompt += `${prompt ? '<br>' : ''}<span class="sub"><b>Click</b> ${this.held.info.verb.toLowerCase()} · <b>Q</b> put away</span>`;
     this.set('mk-prompt', prompt);
   }
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    if (this.touch) this.touch.dispose();
     Carol.stop();
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
@@ -565,5 +662,6 @@ export class MarketGame {
     this.canvas.remove();
     this.$('mk-hud').classList.add('hidden');
     this.$('mk-pause').classList.add('hidden');
+    this.$('mk-fade').style.opacity = 0;
   }
 }

@@ -1,0 +1,447 @@
+// Sled Race: race straight down the hill, seen from above and behind (tilted top-down), same pixel-art look.
+//   A / D or arrows steer · W tuck (faster) · S brake · Esc pause
+// Crash into a tree, rock, snowman or cottage: you tumble and start again at the lowest speed.
+// Ravines: take the bridge, or hit the ramp fast enough to jump it. Fall in: you're pulled out the far side at the
+// lowest speed. Modes: 'race' (computer sledders), 'ghost' (race your best run on this track), 'online' (SledNet).
+import * as THREE from 'three';
+import { makeMaterials, setupSky, Snowfall, makePerson, SKIN_TONES, twinkleLights } from '../shared/winter.js';
+import { Sfx, Music } from '../shared/audio.js';
+import { PixelPass } from '../shared/pixel.js';
+import { isTouch } from '../shared/touch.js';
+import { TRACKS, buildTrack, groundY, HALFW, inRavine, onRamp, SLOPE } from './track.js';
+
+export const SLED = { min: 4, max: 25, gravity: 5.4, friction: 0.45, drag: 0.0034, tuck: 1.8, brake: 8, turn: 1.7, bank: 0.6, rampRise: 1.3, jumpG: 14 };
+const HIT_R = { tree: 0.55, rock: 0.85, snowman: 0.55, cottage: 2.1 };
+const COLORS = ['#c0392b', '#2f6fd0', '#2e8b57', '#8e44ad', '#e67e22', '#16a085', '#d4ac0d', '#c2185b'];
+const NAMES = ['Holly', 'Jasper', 'Noelle', 'Rudy', 'Ivy', 'Frost', 'Clara', 'Nick'];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`; };
+export const fmtTime = fmt;
+export const bestTimes = () => { try { return JSON.parse(localStorage.getItem('sled_best') || '{}'); } catch { return {}; } };
+const loadGhost = id => { try { return JSON.parse(localStorage.getItem('sled_ghost_' + id) || 'null'); } catch { return null; } };
+
+function makeSledder(m, color, ghost = false) {
+  const root = new THREE.Group();
+  const sled = new THREE.Group(); root.add(sled);
+  const wood = new THREE.MeshStandardMaterial({ color: 0xb5793a, roughness: 0.7 }), metal = new THREE.MeshStandardMaterial({ color: 0xc0392b, metalness: 0.4, roughness: 0.4 });
+  for (let i = 0; i < 5; i++) { const sl = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.22), wood); sl.position.set(0, 0.32, -0.55 + i * 0.25); sled.add(sl); }
+  for (const sx of [-1, 1]) {
+    const run = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 1.5), metal); run.position.set(sx * 0.28, 0.05, 0); sled.add(run);
+    const curl = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 5, 10, Math.PI), metal); curl.position.set(sx * 0.28, 0.2, -0.75); curl.rotation.y = Math.PI / 2; sled.add(curl);
+    for (const z of [-0.4, 0.4]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 0.05), metal); st.position.set(sx * 0.28, 0.18, z); sled.add(st); }
+  }
+  const c = new THREE.Color(color).getHex();
+  const P = makePerson({ coat: c, hat: [0xffffff, 0xc0392b, 0x2e8b57, 0xf2c14e][Math.floor(Math.random() * 4)], scarf: 0xffffff, skin: SKIN_TONES[Math.floor(Math.random() * SKIN_TONES.length)] });
+  P.root.position.set(0, 0.3 - 0.8 * 0.5, 0.2); P.root.scale.setScalar(0.95);
+  P.legL.rotation.x = P.legR.rotation.x = 1.45; P.armL.rotation.x = P.armR.rotation.x = 0.9; P.armL.rotation.z = -0.25; P.armR.rotation.z = 0.25;
+  P.hips.position.y = 0.55;
+  root.add(P.root);
+  // a rope from the curl to the hands
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.7, 4), new THREE.MeshStandardMaterial({ color: 0xd8c08a })); rope.position.set(0, 0.45, -0.5); rope.rotation.x = 1.2; root.add(rope);
+  root.traverse(o => { if (o.isMesh) { o.castShadow = !ghost; o.receiveShadow = !ghost; } });
+  if (ghost) root.traverse(o => { if (o.isMesh) { o.material = new THREE.MeshBasicMaterial({ color: 0xbfe0ff, transparent: true, opacity: 0.38, depthWrite: false }); } });
+  return { root, P, sled };
+}
+
+export class SledGame {
+  constructor(opts) {
+    this.opts = opts;
+    this.T = TRACKS.find(t => t.id === opts.track) || TRACKS[0];
+    this.root = document.getElementById('game-root');
+    this.$ = id => document.getElementById(id);
+    this.keys = new Set(); this.paused = true; this.time = 0; this.raceT = -3.2; this.state = 'count'; this._hud = {}; this.lastCount = 4;
+    this.setupRenderer(); this.setupWorld(); this.setupRacers(); this.bindInput(); this.setupHud();
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  setupRenderer() {
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    r.setPixelRatio(Math.min(devicePixelRatio, 1.75)); r.setSize(innerWidth, innerHeight);
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.autoClear = false;
+    this.pixel = new PixelPass(r, { lines: this.opts.pixelLines || 540 });
+    this.canvas = r.domElement; this.canvas.id = 'game-canvas'; this.root.prepend(this.canvas);
+    this.camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 0.3, 600);
+    this.onResize = () => { r.setSize(innerWidth, innerHeight); this.pixel.resize(); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); };
+    addEventListener('resize', this.onResize);
+  }
+
+  setupWorld() {
+    const scene = this.scene = new THREE.Scene();
+    this.mats = makeMaterials();
+    const sky = setupSky(scene, { top: 0x7f9fd8, horizon: 0xf2dfe8, sun: 0xfff0d8 });
+    this.sun = sky && sky.sun; this.sky = sky && sky.sky;
+    // find the shadow-casting sun to follow the racers
+    scene.traverse(o => { if (o.isDirectionalLight && o.castShadow) this.sun = o; });
+    if (this.sun) { const c = this.sun.shadow.camera; c.left = -40; c.right = 40; c.top = 40; c.bottom = -40; c.updateProjectionMatrix(); scene.add(this.sun.target); }
+    const { lay, finishZ } = buildTrack(scene, this.mats, this.T);
+    this.lay = lay; this.finishZ = finishZ;
+    this.lights = []; scene.traverse(o => { if (o.isInstancedMesh && o.userData.base) this.lights.push(o); });
+    this.snow = new Snowfall(scene, this.mats, { count: 1500, size: 0.12, area: 60, height: 30 });
+    // snow spray behind the sleds
+    const n = 260, pos = new Float32Array(n * 3).fill(-999);
+    this.spray = { pos, vel: new Float32Array(n * 3), life: new Float32Array(n), i: 0 };
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.sprayPts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 0.16, map: this.mats.dot, transparent: true, depthWrite: false }));
+    this.sprayPts.frustumCulled = false; scene.add(this.sprayPts);
+  }
+
+  racer(o) {
+    const M = makeSledder(this.mats, o.color, o.ghost);
+    this.scene.add(M.root);
+    const r = { x: o.x, z: 1.5, h: 0, vy: 0, heading: 0, speed: 0, state: 'go', crashT: 0, fallT: 0, onRamp: false, finish: null, model: M, steerVis: 0, ...o };
+    M.root.position.set(r.x, groundY(r.z), r.z);
+    return r;
+  }
+  setupRacers() {
+    const mode = this.opts.mode || 'race';
+    this.racers = [];
+    this.player = this.racer({ x: 0, color: '#c0392b', name: 'You', isPlayer: true });
+    this.racers.push(this.player);
+    if (mode === 'race') {
+      const n = clamp(this.opts.bots ?? 3, 1, 5);
+      for (let i = 0; i < n; i++) {
+        const side = i % 2 ? 1 : -1, lane = side * (2.6 + Math.floor(i / 2) * 2.6);
+        const skill = { easy: 0.55, normal: 0.75, hard: 0.92 }[this.opts.difficulty || 'normal'] + (Math.random() - 0.5) * 0.12;
+        this.racers.push(this.racer({ x: lane, color: COLORS[(i + 1) % COLORS.length], name: NAMES[i], bot: { skill, lane, target: lane, jitter: 0, think: 0 } }));
+      }
+      this.player.x = 0;
+    }
+    if (mode === 'ghost') {
+      this.ghostData = loadGhost(this.T.id);
+      if (this.ghostData) { this.ghost = this.racer({ x: 0, color: '#bfe0ff', name: 'Your best', ghost: true }); this.ghost.model.root.visible = true; }
+    }
+    this.recording = []; this.recT = 0;
+    this.remotes = new Map();
+    if (mode === 'online' && this.opts.net) {
+      const net = this.opts.net;
+      net.on.state = m => {
+        let R = this.remotes.get(m.id);
+        if (!R) { const p = net.players.get(m.id) || { name: 'Player', color: '#2f6fd0' }; R = this.racer({ x: m.x, color: p.color, name: p.name, remote: true }); this.remotes.set(m.id, R); this.racers.push(R); }
+        R.tx = m.x; R.tz = m.z; R.th = m.h; R.theading = m.hd; R.state = m.st === 'done' ? 'done' : m.st; R.speed = m.sp;
+      };
+      net.on.finish = (id, time) => { const R = this.remotes.get(id); if (R) { R.finish = time; R.state = 'done'; } };
+    }
+  }
+
+  // ---------- input ----------
+  bindInput() {
+    this.onKeyDown = e => {
+      if (e.repeat) return;
+      this.keys.add(e.code);
+      if (e.code === 'Escape' || e.code === 'KeyP') this.setPaused(!this.paused);
+      if (e.code === 'KeyM') Music.toggle();
+      if ((e.code === 'Enter' || e.code === 'KeyR') && this.state === 'done') this.opts.onAgain && this.opts.onAgain();
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+    };
+    this.onKeyUp = e => this.keys.delete(e.code);
+    document.addEventListener('keydown', this.onKeyDown); document.addEventListener('keyup', this.onKeyUp);
+    this.touchIn = { l: false, r: false, tuck: false, brake: false };
+    if (isTouch()) {
+      const ui = this.touchUi = document.createElement('div'); ui.className = 'touch-ui sled-touch';
+      ui.innerHTML = `<button class="sl-t sl-l">◀</button><button class="sl-t sl-r">▶</button><button class="sl-t sl-tuck">Tuck<br>▲</button><button class="sl-t sl-brake">Brake<br>▼</button><button class="t-pause">❚❚</button>`;
+      this.root.appendChild(ui);
+      for (const [sel, k] of [['.sl-l', 'l'], ['.sl-r', 'r'], ['.sl-tuck', 'tuck'], ['.sl-brake', 'brake']]) {
+        const b = ui.querySelector(sel);
+        b.addEventListener('touchstart', e => { e.preventDefault(); this.touchIn[k] = true; b.classList.add('on'); }, { passive: false });
+        const up = e => { e.preventDefault(); this.touchIn[k] = false; b.classList.remove('on'); };
+        b.addEventListener('touchend', up); b.addEventListener('touchcancel', up);
+      }
+      ui.querySelector('.t-pause').addEventListener('touchstart', e => { e.preventDefault(); this.setPaused(true); }, { passive: false });
+    }
+  }
+  setPaused(p) {
+    if (this.state === 'done' && p) return;
+    if (this.opts.mode === 'online' && p) { this.$('sl-pause').classList.toggle('hidden', false); this.paused = false; this.onlinePauseShown = true; return; }   // the race goes on online
+    this.paused = p; this.$('sl-pause').classList.toggle('hidden', !p); this.keys.clear();
+  }
+  input() {
+    const k = this.keys, t = this.touchIn;
+    return {
+      steer: clamp((k.has('KeyD') || k.has('ArrowRight') || t.r ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') || t.l ? 1 : 0), -1, 1),
+      tuck: k.has('KeyW') || k.has('ArrowUp') || t.tuck,
+      brake: k.has('KeyS') || k.has('ArrowDown') || k.has('Space') || t.brake,
+    };
+  }
+
+  // ---------- the computer sledders ----------
+  botInput(r, dt) {
+    const B = r.bot, lay = this.lay;
+    B.think -= dt;
+    if (B.think <= 0) {
+      B.think = 0.12 + (1 - B.skill) * 0.25;
+      let target = B.lane;
+      const ahead = 8 + r.speed * 0.9;
+      const rav = lay.ravines.find(v => v.zTop < r.z && v.zTop > r.z - 40);
+      if (rav) {
+        const useRamp = r.speed > 13 && B.skill > 0.7 && Math.abs(rav.ramp.x - r.x) < Math.abs(rav.bridge.x - r.x) + 6;
+        target = useRamp ? rav.ramp.x : rav.bridge.x;
+      }
+      // steer round whatever is in the way (also on the way to a bridge or ramp)
+      if (!rav || rav.zTop < r.z - 14) {
+        let block = null, bd = Infinity;
+        for (const o of lay.obs) {
+          if (o.gone || o.z > r.z || o.z < r.z - ahead) continue;
+          const t = (r.z - o.z), px = r.x + Math.sin(r.heading) * t;
+          const R = HIT_R[o.kind] + 1.3;
+          const tx = r.x + (target - r.x) * Math.min(1, t / ahead);
+          if (Math.abs(o.x - tx) < R || Math.abs(o.x - px) < R) { if (t < bd) { bd = t; block = o; } }
+        }
+        if (block) {
+          const left = block.x - (HIT_R[block.kind] + 2.0), right = block.x + (HIT_R[block.kind] + 2.0);
+          const okL = left > -HALFW + 1.5, okR = right < HALFW - 1.5;
+          target = (!okR || (okL && Math.abs(left - r.x) < Math.abs(right - r.x))) ? left : right;
+        }
+      }
+      B.target = target;
+      B.jitter = (Math.random() - 0.5) * (1 - B.skill) * 1.6;
+    }
+    const look = 6 + r.speed * 0.5;
+    const want = Math.atan2(B.target - r.x, look) + B.jitter * 0.3;
+    const steer = clamp((want - r.heading) * 3.2, -1, 1);
+    const clearAhead = !this.lay.obs.some(o => !o.gone && o.z < r.z && o.z > r.z - 12 && Math.abs(o.x - r.x) < 3);
+    return { steer, tuck: clearAhead && Math.random() < B.skill, brake: Math.abs(r.heading) > 0.9 };
+  }
+
+  // ---------- one sled ----------
+  step(r, inp, dt) {
+    const S = SLED, lay = this.lay;
+    if (r.state === 'done') { r.speed = Math.max(0, r.speed - 6 * dt); r.z -= r.speed * dt; r.h = 0; return; }
+    if (r.state === 'crash') {
+      r.crashT -= dt; r.speed = Math.max(0, r.speed - 12 * dt); r.z -= r.speed * dt * 0.5;
+      if (r.crashT <= 0) { r.state = 'go'; r.speed = S.min; r.heading = 0; r.grace = 0.8; }
+      return;
+    }
+    if (r.state === 'fall') {
+      r.fallT -= dt; r.h -= (1.4 - r.fallT) * 9 * dt; r.z -= r.speed * dt * 0.3;
+      if (r.fallT <= 0) {                                    // pulled out on the far side, at the lowest speed
+        const v = r.fallIn; r.state = 'go'; r.h = 0; r.vy = 0; r.z = v.zBot - 1.2; r.speed = S.min; r.heading = 0;
+        if (r.isPlayer) { this.msg('Pulled out!', 'Off you go again, from the slowest speed'); Sfx.play('whoosh'); }
+      }
+      return;
+    }
+    const air = r.state === 'air';
+    if (!air) {
+      const turn = Math.max(0.75, S.turn - r.speed * 0.028);
+      r.heading = clamp(r.heading + inp.steer * turn * dt, -1.15, 1.15);
+      if (!inp.steer) r.heading *= 1 - dt * 0.35;            // the sled straightens out a little on its own
+      let a = S.gravity * Math.cos(r.heading) - S.friction - S.drag * r.speed * r.speed;
+      if (inp.tuck) a += S.tuck;
+      if (inp.brake) a -= S.brake;
+      a -= Math.abs(inp.steer) * r.speed * 0.05;               // carving costs a little speed
+      r.speed = clamp(r.speed + a * dt, inp.brake ? 0 : Math.min(r.speed, S.min), S.max);
+    } else r.speed = Math.max(0, r.speed - S.drag * r.speed * r.speed * dt);
+    r.x += Math.sin(r.heading) * r.speed * dt; r.z -= Math.cos(r.heading) * r.speed * dt;
+    // snow banks at the sides
+    if (Math.abs(r.x) > HALFW - 0.7) { r.x = Math.sign(r.x) * (HALFW - 0.7); r.speed *= 1 - 1.6 * dt; if (Math.sign(r.heading) === Math.sign(r.x)) r.heading *= -0.3; }
+    // ramps and jumps
+    const ramp = !air && onRamp(lay, r.x, r.z);
+    if (ramp) { r.h = ramp.k * S.rampRise; r.onRamp = ramp; }
+    else if (r.onRamp && !air) {
+      if (r.z <= r.onRamp.v.zTop + 0.01) { r.state = 'air'; r.vy = 2.0 + r.speed * 0.3; r.h = S.rampRise; if (r.isPlayer) Sfx.play('whoosh'); }
+      else r.h = 0;
+      r.onRamp = false;
+    }
+    if (r.state === 'air') {
+      r.h += r.vy * dt; r.vy -= S.jumpG * dt;
+      // the hill drops away under you as you fly (the ground follows the slope already; h is height above the slope)
+      if (r.h <= 0) {
+        const v = inRavine(lay, r.x, r.z);
+        if (v) { this.fall(r, v); return; }
+        r.h = 0; r.state = 'go'; if (r.isPlayer) Sfx.play('land'); this.puff(r, 18);
+      }
+    } else if (!ramp) {
+      r.h = 0;
+      const v = inRavine(lay, r.x, r.z);
+      if (v) { this.fall(r, v); return; }
+    }
+    // obstacles
+    if (r.grace > 0) r.grace -= dt;
+    else if (r.h < 1.0) for (const o of lay.obs) {
+      if (o.gone || Math.abs(o.z - r.z) > 4) continue;
+      const rr = HIT_R[o.kind] + 0.45, dx = r.x - o.x, dz = r.z - o.z, d = Math.hypot(dx, dz);
+      if (d < rr) { this.crash(r, o, dx / (d || 1)); break; }
+    }
+    if (r.z <= this.finishZ && !r.finish) { r.finish = this.raceT; r.state = 'done'; this.onFinish(r); }
+  }
+  crash(r, o, side) {
+    const light = o.kind === 'snowman';
+    r.state = 'crash'; r.crashT = light ? 0.8 : 1.3; r.speed = Math.min(r.speed, light ? 8 : 4);
+    r.x = o.x + side * (HIT_R[o.kind] + 0.6); if (Math.abs(r.x) > HALFW - 0.8) r.x = o.x - side * (HIT_R[o.kind] + 0.6);
+    if (light) { o.gone = true; o.obj.visible = false; this.puff({ x: o.x, z: o.z, h: 1 }, 40); }
+    this.puff(r, 26);
+    if (r.isPlayer) { Sfx.play('thud'); this.msg(light ? 'Splat! Right through a snowman' : o.kind === 'cottage' ? 'Bonk! Into a cottage' : o.kind === 'rock' ? 'Ouch! A rock' : 'Thwump! Into a tree', 'Back to the slowest speed'); this.shake = 0.5; }
+  }
+  fall(r, v) {
+    r.state = 'fall'; r.fallT = 1.4; r.fallIn = v; r.vy = 0;
+    if (r.isPlayer) { Sfx.play('lose'); this.msg('Into the ravine!', 'Hold on, you\'re being pulled out...'); }
+  }
+  onFinish(r) {
+    if (r.isPlayer) {
+      Sfx.play('win');
+      const best = bestTimes(), id = this.T.id, t = r.finish, old = best[id];
+      const record = !old || t < old;
+      if (record) { best[id] = +t.toFixed(3); localStorage.setItem('sled_best', JSON.stringify(best)); localStorage.setItem('sled_ghost_' + id, JSON.stringify({ t, frames: this.recording })); }
+      this.record = record; this.oldBest = old;
+      if (this.opts.net && this.opts.mode === 'online') this.opts.net.finish(t);
+      this.finishShownAt = this.time;
+    }
+  }
+
+  // ---------- loop ----------
+  frame = now => {
+    this.raf = requestAnimationFrame(this.frame);
+    const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
+    if (!this.paused) this.update(dt);
+    this.render(dt);
+  };
+  update(dt) {
+    this.time += dt;
+    this.raceT += dt;
+    if (this.state === 'count') {
+      const c = Math.ceil(-this.raceT);
+      if (c !== this.lastCount && c >= 1 && c <= 3) { this.lastCount = c; Sfx.play('count'); }
+      if (this.raceT >= 0) { this.state = 'race'; Sfx.play('go'); }
+    }
+    const going = this.state !== 'count';
+    for (const r of this.racers) {
+      if (r.remote) { if (r.tx !== undefined) { const k = Math.min(1, dt * 10); r.x += (r.tx - r.x) * k; r.z += (r.tz - r.z) * k; r.h += (r.th - r.h) * k; r.heading = r.theading; } continue; }
+      if (r.ghost) continue;
+      if (!going) continue;
+      const inp = r.isPlayer ? (r.state === 'done' ? { steer: 0, tuck: false, brake: true } : this.input()) : this.botInput(r, dt);
+      r.lastInp = inp;
+      this.step(r, inp, dt);
+    }
+    // sleds bump each other
+    for (let i = 0; i < this.racers.length; i++) for (let j = i + 1; j < this.racers.length; j++) {
+      const a = this.racers[i], b = this.racers[j];
+      if (a.ghost || b.ghost || a.remote || b.remote) continue;
+      const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz);
+      if (d < 1.0 && d > 1e-4 && Math.abs(a.h - b.h) < 0.8) { const k = (1.0 - d) / 2; a.x += dx / d * k; a.z += dz / d * k; b.x -= dx / d * k; b.z -= dz / d * k; }
+    }
+    // record the player for the ghost
+    const p = this.player;
+    if (going && !p.finish) { this.recT -= dt; if (this.recT <= 0) { this.recT = 0.1; this.recording.push([+this.raceT.toFixed(2), +p.x.toFixed(2), +p.z.toFixed(2), +p.h.toFixed(2), +p.heading.toFixed(3)]); } }
+    // the ghost replays its frames
+    if (this.ghost && this.ghostData) {
+      const F = this.ghostData.frames, t = Math.max(0, this.raceT);
+      let i = this.ghostI || 0; while (i < F.length - 2 && F[i + 1][0] < t) i++; this.ghostI = i;
+      const a = F[i], b = F[Math.min(i + 1, F.length - 1)], k = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 0;
+      const G = this.ghost; G.x = a[1] + (b[1] - a[1]) * k; G.z = a[2] + (b[2] - a[2]) * k; G.h = a[3] + (b[3] - a[3]) * k; G.heading = a[4] + (b[4] - a[4]) * k;
+      G.done = t > this.ghostData.t;
+    }
+    if (this.opts.net && this.opts.mode === 'online') this.opts.net.sendState(p.finish ? { ...p, state: 'done' } : p, performance.now());
+    // the race is over for you: show the results a moment after you cross the line
+    if (p.finish && this.state !== 'done' && this.time - this.finishShownAt > 1.6) { this.state = 'done'; this.showResults(); }
+    this.updateSpray(dt);
+    if (Math.floor(this.time * 3) !== Math.floor((this.time - dt) * 3)) for (const l of this.lights) twinkleLights(l, this.time);
+    // spray from moving sleds
+    for (const r of this.racers) if (!r.ghost && r.state === 'go' && r.speed > 6 && Math.random() < dt * r.speed * 1.2) this.puff(r, 1, true);
+  }
+
+  puff(r, n, trail = false) {
+    const S = this.spray;
+    for (let k = 0; k < n; k++) {
+      const i = S.i = (S.i + 1) % S.life.length, j = i * 3;
+      S.pos[j] = r.x + (Math.random() - 0.5) * 0.6; S.pos[j + 1] = groundY(r.z) + (r.h || 0) + 0.15; S.pos[j + 2] = r.z + (trail ? 0.6 : 0);
+      const sp = trail ? 1 : 3;
+      S.vel[j] = (Math.random() - 0.5) * sp * 1.5; S.vel[j + 1] = Math.random() * sp * 1.2 + 0.5; S.vel[j + 2] = (Math.random() - 0.3) * sp;
+      S.life[i] = 0.5 + Math.random() * 0.5;
+    }
+  }
+  updateSpray(dt) {
+    const S = this.spray;
+    for (let i = 0; i < S.life.length; i++) {
+      if (S.life[i] <= 0) continue;
+      const j = i * 3; S.life[i] -= dt; S.vel[j + 1] -= 6 * dt;
+      S.pos[j] += S.vel[j] * dt; S.pos[j + 1] += S.vel[j + 1] * dt; S.pos[j + 2] += S.vel[j + 2] * dt;
+      if (S.life[i] <= 0) S.pos[j + 1] = -999;
+    }
+    this.sprayPts.geometry.attributes.position.needsUpdate = true;
+  }
+
+  // ---------- drawing ----------
+  render(dt) {
+    for (const r of this.racers) {
+      const M = r.model, y = groundY(r.z);
+      M.root.position.set(r.x, y + r.h + (r.state === 'fall' ? 0 : 0), r.z);
+      M.root.rotation.y = -r.heading;
+      const inp = r.lastInp || { steer: 0 };
+      r.steerVis += ((inp.steer || 0) - r.steerVis) * Math.min(1, dt * 6);
+      M.root.rotation.z = -r.steerVis * 0.18;
+      M.root.rotation.x = r.state === 'air' ? Math.atan(SLOPE) - clamp(r.vy * 0.04, -0.3, 0.3) : Math.atan(SLOPE);
+      if (r.state === 'crash') { M.root.rotation.z = (1.3 - r.crashT) * 9; M.P.root.position.y = -0.1 + Math.sin((1.3 - r.crashT) * 5) * 0.3; }
+      else M.P.root.position.y = -0.1;
+      M.P.upper.rotation.x = r.lastInp && r.lastInp.tuck ? 0.55 : r.lastInp && r.lastInp.brake ? -0.3 : 0.1;
+      M.P.armL.rotation.x = M.P.armR.rotation.x = r.lastInp && r.lastInp.brake ? 1.4 : 0.9;
+    }
+    if (this.ghost) this.ghost.model.root.visible = !this.ghost.done;
+    // camera above and behind the player, looking down the hill
+    const p = this.player, cam = this.camera, py = groundY(p.z) + p.h;
+    const want = new THREE.Vector3(p.x * 0.8, py + 9.5, p.z + 9);
+    if (!this.camInit) { cam.position.copy(want); this.camInit = true; }
+    cam.position.lerp(want, Math.min(1, dt * 4));
+    if (this.shake > 0) { this.shake -= dt; cam.position.x += (Math.random() - 0.5) * this.shake; cam.position.y += (Math.random() - 0.5) * this.shake; }
+    cam.lookAt(p.x * 0.9, py - 1.2, p.z - 8);
+    if (this.sun) { this.sun.position.set(p.x + 20, py + 40, p.z + 25); this.sun.target.position.set(p.x, py, p.z - 8); }
+    this.snow.update(dt, cam.position); if (this.sky) this.sky.position.copy(cam.position); this.snow.points.position.y = cam.position.y - 22;
+    const r = this.renderer;
+    this.pixel.begin(cam); r.render(this.scene, cam); this.pixel.overlay(); this.pixel.end();
+    this.updateHud(dt);
+  }
+
+  // ---------- HUD ----------
+  setupHud() {
+    this.$('sl-hud').classList.remove('hidden');
+    this.$('sl-pause').classList.add('hidden'); this.$('sl-results').classList.add('hidden');
+    this.set('sl-track', this.T.name + (this.opts.mode === 'ghost' ? (this.ghostData ? ' · racing your ghost' : ' · no ghost yet: this run becomes it') : this.opts.mode === 'online' ? ' · online' : ''));
+    const best = bestTimes()[this.T.id];
+    this.set('sl-best', best ? `Best ${fmt(best)}` : 'No best time yet');
+  }
+  set(id, html) { if (this._hud[id] !== html) { this._hud[id] = html; this.$(id).innerHTML = html; } }
+  msg(big, small = '', t = 2.4) { this.$('sl-msg').innerHTML = `<div class="big">${big}</div>${small ? `<div class="small">${small}</div>` : ''}`; this.$('sl-msg').classList.add('show'); this.msgT = t; }
+  place() {
+    const list = this.racers.filter(r => !r.ghost);
+    list.sort((a, b) => (a.finish ?? 1e9) - (b.finish ?? 1e9) || a.z - b.z);
+    return list.indexOf(this.player) + 1;
+  }
+  updateHud(dt) {
+    if ((this.msgT -= dt) <= 0) this.$('sl-msg').classList.remove('show');
+    const p = this.player;
+    this.set('sl-time', fmt(Math.max(0, p.finish ?? this.raceT)));
+    this.set('sl-speed', `${Math.round(p.speed * 3.6)} <small>km/h</small>`);
+    const n = this.racers.filter(r => !r.ghost).length;
+    this.set('sl-pos', n > 1 ? `${this.place()}<small>/${n}</small>` : '');
+    const prog = clamp(-p.z / -this.finishZ, 0, 1);
+    this.$('sl-progress-dot').style.top = `${prog * 100}%`;
+    let others = '';
+    for (const r of this.racers) if (r !== p) others += `<i style="top:${clamp(-r.z / -this.finishZ, 0, 1) * 100}%;background:${r.ghost ? '#bfe0ff' : r.color}"></i>`;
+    this.set('sl-progress-others', others);
+    const c = Math.ceil(-this.raceT);
+    this.set('sl-count', this.state === 'count' && c >= 1 && c <= 3 ? String(c) : this.raceT < 0.8 && this.raceT >= 0 ? 'GO!' : '');
+  }
+  showResults() {
+    const p = this.player, el = this.$('sl-results');
+    const list = this.racers.filter(r => !r.ghost).sort((a, b) => (a.finish ?? 1e9) - (b.finish ?? 1e9) || a.z - b.z);
+    const place = list.indexOf(p) + 1, n = list.length;
+    el.querySelector('.title').textContent = n > 1 ? (place === 1 ? 'You won the race!' : `You came ${['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'][place]}`) : 'Finished!';
+    let sub = `Your time: ${fmt(p.finish)}`;
+    if (this.record) sub += this.oldBest ? ` · New best! (was ${fmt(this.oldBest)})` : ' · Your first best time on this track';
+    else if (this.oldBest) sub += ` · Best: ${fmt(this.oldBest)}`;
+    if (this.opts.mode === 'ghost' && this.ghostData) sub += p.finish < this.ghostData.t ? ' · You beat your ghost!' : ' · Your ghost was faster';
+    el.querySelector('.subtitle').textContent = sub;
+    el.querySelector('.table').innerHTML = n > 1 ? '<table>' + list.map((r, i) => `<tr class="${r === p ? 'me' : ''}"><td>${i + 1}</td><td><span class="dot" style="background:${r.color}"></span>${r.name}</td><td>${r.finish != null ? fmt(r.finish) : 'still sledding'}</td></tr>`).join('') + '</table>' : '';
+    el.classList.remove('hidden');
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    document.removeEventListener('keydown', this.onKeyDown); document.removeEventListener('keyup', this.onKeyUp);
+    removeEventListener('resize', this.onResize);
+    if (this.touchUi) this.touchUi.remove();
+    if (this.opts.net) { this.opts.net.on.state = () => {}; this.opts.net.on.finish = () => {}; }
+    this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    this.renderer.dispose(); this.canvas.remove();
+    for (const id of ['sl-hud', 'sl-pause', 'sl-results']) this.$(id).classList.add('hidden');
+  }
+}
