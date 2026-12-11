@@ -131,9 +131,16 @@ $('sens').oninput = e => { settings.sensitivity = +e.target.value; save(); };
 $('lobby-back').onclick = () => { Sfx.play('click'); show('hub'); };
 $('lobby-start').onclick = () => {
   Sfx.play('click');
-  if (settings.vs === 'online') sbNet.go({ map: settings.map, mode: settings.mode, maxCold: settings.maxCold, lives: settings.lives, teams: pickTeams() });
+  if (settings.vs === 'online') { if (sbNet.status === 'online') sbNet.ready(!sbNet.meReady, sbNet.isHost ? sbOpts() : null); }
   else launch();
 };
+// ---------- online lobbies: everyone presses Ready, the game starts when all (2+) are ready ----------
+function readyLabel(net) {
+  const n = net.players.size, r = net.readyCount;
+  if (net.meReady) return n < 2 ? 'Ready ✓ · waiting for a friend to join (click to cancel)' : `Ready ✓ · waiting for ${n - r} more (click to cancel)`;
+  return n < 2 ? 'Ready' : `Ready (${r}/${n} ready)`;
+}
+const playerList = net => `In the room (${net.players.size}): ` + [...net.players.values()].map(p => p.name + (p.ready ? ' ✓' : '') + (p.id === net.hostId ? ' (host)' : '')).join(', ');
 // ---------- Snowball Fight online (friends, no computer players) ----------
 if (!settings.vs) settings.vs = 'cpu';
 if (!settings.server) settings.server = DEFAULT_SERVER;
@@ -141,7 +148,8 @@ if (!settings.room) settings.room = 'christmas';
 const sbNet = new RoomNet('snowball');
 // online team choice: everyone tells the room which team they picked; the host sorts out the teams when it starts
 const sbPrefs = new Map(); let sbSent = '';
-sbNet.on.relay = (id, d) => { if (d.k === 'team' && (d.t === 'A' || d.t === 'B')) sbPrefs.set(id, d.t); };
+sbNet.on.relay = (id, d) => { if (d.k === 'team' && (d.t === 'A' || d.t === 'B')) { sbPrefs.set(id, d.t); if (!$('sb-lobby').classList.contains('hidden')) renderLobby(); } };
+const sbOpts = () => ({ map: settings.map, mode: settings.mode, maxCold: settings.maxCold, lives: settings.lives, teams: pickTeams() });
 function pickTeams() {
   const ids = [...sbNet.players.keys()].sort((a, b) => a - b), t = {};
   for (const id of ids) { const pref = id === sbNet.id ? settings.myTeam : sbPrefs.get(id); if (pref) t[id] = pref; }
@@ -155,15 +163,14 @@ function renderSbOnline() {
   const on = sbNet.status === 'online', n = sbNet.players.size, online = settings.vs === 'online';
   if (on) { const key = settings.myTeam + ':' + n; if (key !== sbSent) { sbSent = key; sbNet.relay({ k: 'team', t: settings.myTeam }); } } else sbSent = '';
   for (const [id, k] of [['sb-server', 'server'], ['sb-room', 'room'], ['sb-name', 'name']]) if (document.activeElement !== $(id)) $(id).value = settings[k];
-  $('sb-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: sbNet.isHost ? 'Connected: you are the host (your map and rules are used)' : 'Connected: the host picks the map and starts', error: 'Could not connect' }[sbNet.status];
+  $('sb-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: sbNet.isHost ? 'Connected: you are the host (your map and rules are used). Press Ready: it starts when everyone is ready.' : 'Connected: the host picks the map. Press Ready: it starts when everyone is ready.', error: 'Could not connect' }[sbNet.status];
   $('sb-connect').textContent = on ? 'Leave room' : 'Connect';
-  $('sb-players').textContent = on ? `In the room (${n}): ` + [...sbNet.players.values()].map(p => p.name).join(', ') : '';
+  $('sb-players').textContent = on ? playerList(sbNet) : '';
+  if (on) sbNet.syncOpts(sbOpts());
   const st = $('lobby-start');
   if (!online) { st.disabled = false; st.textContent = 'Start snowball fight'; }
   else if (!on) { st.disabled = true; st.textContent = 'Connect first'; }
-  else if (!sbNet.isHost) { st.disabled = true; st.textContent = 'Waiting for the host...'; }
-  else if (n < 2) { st.disabled = true; st.textContent = 'Waiting for a friend to join...'; }
-  else { st.disabled = false; st.textContent = 'Start online fight'; }
+  else { st.disabled = false; st.textContent = readyLabel(sbNet); }
 }
 for (const [id, k] of [['sb-server', 'server'], ['sb-room', 'room'], ['sb-name', 'name']]) $(id).oninput = e => { settings[k] = e.target.value.trim(); save(); };
 $('sb-connect').onclick = () => {
@@ -242,10 +249,10 @@ function renderSledLobby() {
     plus.onclick = () => { sled[k] = Math.min(max, sled[k] + 1); saveSled(); Sfx.play('click'); renderSledLobby(); };
   });
   $('sl-server').value = sled.server; $('sl-room').value = sled.room; $('sl-name').value = sled.name;
-  $('sl-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: net.isHost ? 'Connected (you are the host: you pick the track and start)' : 'Connected (the host picks the track and starts)', error: 'Could not connect' }[net.status];
-  $('sl-players').textContent = net.status === 'online' ? 'In the room: ' + [...net.players.values()].map(p => p.name).join(', ') : '';
-  $('sl-start').disabled = sled.mode === 'online' && !(net.status === 'online' && net.isHost);
-  $('sl-start').textContent = sled.mode === 'online' ? (net.status === 'online' && !net.isHost ? 'Waiting for the host...' : 'Start online race') : 'Start race';
+  $('sl-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: net.isHost ? 'Connected (you are the host: you pick the track). Press Ready: the race starts when everyone is ready.' : 'Connected (the host picks the track). Press Ready: the race starts when everyone is ready.', error: 'Could not connect' }[net.status];
+  $('sl-players').textContent = net.status === 'online' ? playerList(net) : '';
+  $('sl-start').disabled = sled.mode === 'online' && net.status !== 'online';
+  $('sl-start').textContent = sled.mode === 'online' ? (net.status === 'online' ? readyLabel(net) : 'Connect first') : 'Start race';
   sledCardBest();
 }
 for (const [id, k] of [['sl-server', 'server'], ['sl-room', 'room'], ['sl-name', 'name']]) $(id).oninput = e => { sled[k] = e.target.value.trim(); saveSled(); };
@@ -258,7 +265,7 @@ net.on.error = msg => { $('sl-net-status').textContent = msg; };
 net.on.track = id => { if (TRACKS.some(t => t.id === id)) { sled.track = id; if (!$('sl-lobby').classList.contains('hidden')) renderSledLobby(); } };
 net.on.start = () => launchSled('online');
 $('sl-back').onclick = () => { Sfx.play('click'); show('hub'); };
-$('sl-start').onclick = () => { Sfx.play('click'); if (sled.mode === 'online') net.go(); else launchSled(); };
+$('sl-start').onclick = () => { Sfx.play('click'); if (sled.mode === 'online') { if (net.status === 'online') net.ready(!net.meReady); } else launchSled(); };
 function launchSled(mode = sled.mode) {
   if (game) { game.dispose(); game = null; }
   show('game');
@@ -306,7 +313,7 @@ function renderMarketLobby() {
     ? 'Online only, 2 to 8 players. Everyone gets the same list of things to find round the market. Find them all, then get back to your own apartment first to win!'
     : 'Wander the market at your own pace: no goal, no score.';
   $('mk-howto').innerHTML = hunt
-    ? '<li>Everyone in the same <b>room</b> presses <b>Connect</b>; the host (first one in) picks how many things and starts.</li><li>Your list is in the top left. Little things are tucked beside stalls, benches, trees and lamp posts: they glow a little. <b>E</b> or <b>click</b> to pick one up.</li><li>Some things on the list you <b>buy</b> at a stall.</li><li>Got everything? Go <b>home</b>: your apartment door has a beam of light in your colour over it. First one through their own door wins.</li><li><b>WASD</b> walk · <b>Shift</b> hurry · <b>Tab</b> hide the list · <b>Esc</b> pause (the hunt keeps going!)</li>'
+    ? '<li>Everyone in the same <b>room</b> presses <b>Connect</b>, then <b>Ready</b>. The host (first one in) picks how many things; the hunt starts as soon as everyone is ready.</li><li>Your list is in the top left. Little things are tucked beside stalls, benches, trees and lamp posts: they glow a little. <b>E</b> or <b>click</b> to pick one up.</li><li>Some things on the list you <b>buy</b> at a stall.</li><li>Got everything? Go <b>home</b>: your apartment door has a beam of light in your colour over it. First one through their own door wins.</li><li><b>WASD</b> walk · <b>Shift</b> hurry · <b>Tab</b> hide the list · <b>Esc</b> pause (the hunt keeps going!)</li>'
     : '<li><b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away</li><li>Hang an ornament on the big tree, ride the carousel, visit the church, skate on the rink.</li><li>The Cosy Cottage door opens the Christmas Tree game; the Sled Hill sign opens Sled Race.</li>';
   document.querySelectorAll('#mk-lobby .stepper').forEach(st => {
     const k = st.dataset.k, min = +st.dataset.min, max = +st.dataset.max;
@@ -316,15 +323,14 @@ function renderMarketLobby() {
     plus.onclick = () => { mk[k] = Math.min(max, mk[k] + 1); saveMk(); Sfx.play('click'); renderMarketLobby(); };
   });
   for (const [id, k] of [['mk-server', 'server'], ['mk-room', 'room'], ['mk-name', 'name']]) if (document.activeElement !== $(id)) $(id).value = mk[k];
-  $('mk-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: mkNet.isHost ? 'Connected: you are the host' : 'Connected: the host starts the hunt', error: 'Could not connect' }[mkNet.status];
+  $('mk-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: mkNet.isHost ? 'Connected: you are the host (you pick how many things). Press Ready: it starts when everyone is ready.' : 'Connected: the host picks how many things. Press Ready: it starts when everyone is ready.', error: 'Could not connect' }[mkNet.status];
   $('mk-connect').textContent = on ? 'Leave room' : 'Connect';
-  $('mk-players').textContent = on ? `In the room (${n}): ` + [...mkNet.players.values()].map(p => p.name).join(', ') : '';
+  $('mk-players').textContent = on ? playerList(mkNet) : '';
+  if (on) mkNet.syncOpts({ items: mk.items });
   const st = $('mk-start');
   if (!hunt) { st.disabled = false; st.textContent = 'Walk in'; }
   else if (!on) { st.disabled = true; st.textContent = 'Connect first'; }
-  else if (!mkNet.isHost) { st.disabled = true; st.textContent = 'Waiting for the host...'; }
-  else if (n < 2) { st.disabled = true; st.textContent = 'Waiting for a friend to join...'; }
-  else { st.disabled = false; st.textContent = 'Start the hunt'; }
+  else { st.disabled = false; st.textContent = readyLabel(mkNet); }
 }
 for (const [id, k] of [['mk-server', 'server'], ['mk-room', 'room'], ['mk-name', 'name']]) $(id).oninput = e => { mk[k] = e.target.value.trim(); saveMk(); };
 $('mk-connect').onclick = () => {
@@ -337,7 +343,7 @@ mkNet.on.change = () => { if (!$('mk-lobby').classList.contains('hidden')) rende
 mkNet.on.error = msg => { $('mk-net-status').textContent = msg; };
 mkNet.on.start = m => launchHunt(m);
 $('mk-back').onclick = () => { Sfx.play('click'); show('hub'); };
-$('mk-start').onclick = () => { Sfx.play('click'); if (mk.mode === 'hunt') mkNet.go({ items: mk.items }); else launchMarket(); };
+$('mk-start').onclick = () => { Sfx.play('click'); if (mk.mode === 'hunt') { if (mkNet.status === 'online') mkNet.ready(!mkNet.meReady, mkNet.isHost ? { items: mk.items } : null); } else launchMarket(); };
 $('mk-res-lobby').onclick = () => leaveGame('market');
 $('mk-res-menu').onclick = () => leaveGame('hub');
 function launchHunt(m) {

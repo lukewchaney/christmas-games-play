@@ -32,15 +32,22 @@ export class RoomNet {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
       if (m.t === 'welcome') { clearTimeout(timer); this.status = 'online'; this.id = m.id; this.hostId = m.host; this.players.clear(); for (const p of m.players) this.players.set(p.id, p); this.on.change(); }
       else if (m.t === 'full') { this.status = 'error'; this.on.error('That room is full (8 players).'); this.on.change(); }
-      else if (m.t === 'joined') { this.players.set(m.id, { id: m.id, name: m.name, color: m.color }); this.on.change(); }
+      else if (m.t === 'joined') { this.players.set(m.id, { id: m.id, name: m.name, color: m.color, ready: false }); this.on.change(); }
+      else if (m.t === 'ready') { const p = this.players.get(m.id); if (p) p.ready = !!m.v; this.on.change(); }
       else if (m.t === 'left') { this.players.delete(m.id); this.on.left(m.id); this.on.change(); }
       else if (m.t === 'host') { this.hostId = m.id; this.on.change(); }
-      else if (m.t === 'start') this.on.start(m);
+      else if (m.t === 'start') { for (const p of this.players.values()) p.ready = false; this.on.start(m); }
       else if (m.t === 'relay') this.on.relay(m.id, m.d || {});
       else if (m.t === 'finish') this.on.finish(m.id, m.time, m.place);
     };
   }
   send(o) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
+  // Ready: the game starts when everyone in the room (2+) is ready. The host's opts (map, rules...) go with it.
+  get meReady() { const p = this.players.get(this.id); return !!(p && p.ready); }
+  get readyCount() { return [...this.players.values()].filter(p => p.ready).length; }
+  ready(v, opts = null) { this.sentOpts = opts ? JSON.stringify(opts) : ''; this.send({ t: 'ready', v: !!v, opts }); }
+  // host only: if the settings change while ready, send them again
+  syncOpts(opts) { if (!this.isHost || !this.meReady) return; const s = JSON.stringify(opts); if (s !== this.sentOpts) this.ready(true, opts); }
   go(opts = {}) { if (this.isHost) this.send({ t: 'go', opts }); }
   relay(d, self = false) { this.send({ t: 'relay', d, self }); }
   // position updates: at most 12 a second
