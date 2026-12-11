@@ -1,4 +1,4 @@
-// Sled Race online play (client side). There is no server running yet: tools/sled_server.mjs is the matching server
+// Sled Race online play (client side). Server: tools/sled_server.mjs runs on the home PC (task 'Sled Race Server', port 8787) behind Tailscale Funnel at wss://lukespc.tail361810.ts.net/sled; is the matching server
 // (plain Node, no packages). Point the lobby's "Server" box at it, e.g. ws://192.168.1.20:8787 or wss://your-host.
 //
 // Messages (JSON):

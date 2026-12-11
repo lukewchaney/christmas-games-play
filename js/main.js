@@ -113,6 +113,7 @@ function onLink(kind) {
 
 // ---------- Sled Race lobby ----------
 const sled = { track: 'bunny', mode: 'race', bots: 3, difficulty: 'normal', server: '', room: 'christmas', name: 'Sledder', ...JSON.parse(localStorage.getItem('sled_settings') || '{}') };
+if (!sled.server) sled.server = 'wss://lukespc.tail361810.ts.net/sled';   // home-PC relay via Tailscale Funnel (on while that PC is on)
 const saveSled = () => localStorage.setItem('sled_settings', JSON.stringify(sled));
 const net = new SledNet();
 function sledCardBest() {
@@ -140,7 +141,7 @@ function renderSledLobby() {
   $('sl-online-opts').classList.toggle('hidden', sled.mode !== 'online');
   $('sl-mode-note').textContent = sled.mode === 'race' ? 'Race computer sledders down the hill.'
     : sled.mode === 'ghost' ? (localStorage.getItem('sled_ghost_' + sled.track) ? 'Race a see-through copy of your best run on this track.' : 'No ghost on this track yet: finish a run and your best one becomes the ghost.')
-    : 'Race friends over the internet. Needs the sled server (tools/sled_server.mjs) running somewhere; it is not set up yet.';
+    : 'Race friends over the internet. Everyone types the same room name, then Connect. The server is filled in already (it runs on the home PC, so it only works while that PC is on).';
   document.querySelectorAll('#sl-lobby .stepper').forEach(st => {
     const k = st.dataset.k, min = +st.dataset.min, max = +st.dataset.max;
     st.innerHTML = `<button>−</button><span>${sled[k]}</span><button>+</button>`;
