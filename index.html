@@ -44,6 +44,19 @@
       <span class="badge play">Play</span>
     </button>
   </div>
+  <div id="jukebox" class="jukebox">
+    <div class="jb-top"><span class="jb-label">Soundtrack sampler</span><span id="jb-count" class="jb-count"></span></div>
+    <div id="jb-title" class="jb-title">Pick a track</div>
+    <div id="jb-meta" class="jb-meta"></div>
+    <div id="jb-bar" class="jb-bar"><i id="jb-fill"></i></div>
+    <div class="jb-ctrls">
+      <button id="jb-prev" title="Previous (←)">⏮</button>
+      <button id="jb-play" class="jb-play" title="Play / pause (Space)">▶</button>
+      <button id="jb-next" title="Next (→)">⏭</button>
+      <select id="jb-list" title="Jump to a track"></select>
+    </div>
+    <div class="jb-credit" id="jb-credit"></div>
+  </div>
   <footer class="hub-foot"><button id="music-btn" class="ghost">♪ Music: on</button></footer>
 </section>
 

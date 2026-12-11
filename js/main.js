@@ -1,4 +1,5 @@
 // Menu, lobby and game launching for the whole collection.
+import { TRACKS as SONGS, MUSIC_CREDIT } from './shared/tracks.js';
 import { Sfx, Music } from './shared/audio.js';
 import { SnowballGame } from './snowball/game.js';
 import { MAPS } from './snowball/maps.js';
@@ -40,13 +41,47 @@ function show(id) {
   for (const s of document.querySelectorAll('.screen')) s.classList.toggle('hidden', s.id !== id);
   $('game-root').classList.toggle('hidden', id !== 'game');
   menuSnowOn = id !== 'game';
+  if (id === 'game' && window.__jb) window.__jb.audio.pause();      // the sampler stops when a game starts
 }
 
 // Music needs a click before browsers allow sound.
-const firstGesture = () => { Sfx.unlock(); Music.start(); window.removeEventListener('pointerdown', firstGesture); };
+const firstGesture = () => { Sfx.unlock(); if (!window.__jb || window.__jb.audio.paused) Music.start(); window.removeEventListener('pointerdown', firstGesture); };
 window.addEventListener('pointerdown', firstGesture);
 const musicLabel = () => $('music-btn').textContent = `♪ Music: ${Music.isOn() ? 'on' : 'off'}`;
 $('music-btn').onclick = () => { Music.toggle(); musicLabel(); };
+
+// ---------- soundtrack sampler (main menu): flick through the candidate tracks ----------
+const jb = window.__jb = { audio: new Audio(), i: Math.max(0, Math.min(SONGS.length - 1, +(localStorage.getItem('jb_i') || 0))) };
+jb.audio.preload = 'none';
+$('jb-list').innerHTML = SONGS.map((t, i) => `<option value="${i}">${i + 1}. ${t.title}`).join('');
+$('jb-credit').textContent = MUSIC_CREDIT;
+const jbShow = () => {
+  const t = SONGS[jb.i];
+  $('jb-title').textContent = t.title; $('jb-meta').textContent = `${t.mood} · suggested for: ${t.for}`;
+  $('jb-count').textContent = `${jb.i + 1} / ${SONGS.length}`; $('jb-list').value = jb.i;
+  $('jb-play').textContent = jb.audio.paused ? '▶' : '❚❚';
+};
+const jbLoad = (i, play) => {
+  jb.i = (i + SONGS.length) % SONGS.length; localStorage.setItem('jb_i', jb.i);
+  jb.audio.src = 'assets/music/' + SONGS[jb.i].file + '.mp3';
+  if (play) jbPlay(); jbShow();
+};
+const jbPlay = () => { Sfx.unlock(); Music.stop(); jb.audio.play().catch(() => {}); };   // the menu's own tune stops while sampling
+const jbPause = () => jb.audio.pause();
+$('jb-play').onclick = () => { if (!jb.audio.src) jbLoad(jb.i, true); else if (jb.audio.paused) jbPlay(); else jbPause(); };
+$('jb-prev').onclick = () => jbLoad(jb.audio.currentTime > 3 && !jb.audio.paused ? jb.i : jb.i - 1, !jb.audio.paused || !jb.audio.src || true);
+$('jb-next').onclick = () => jbLoad(jb.i + 1, true);
+$('jb-list').onchange = e => jbLoad(+e.target.value, true);
+$('jb-bar').onclick = e => { if (jb.audio.duration) { const r = $('jb-bar').getBoundingClientRect(); jb.audio.currentTime = (e.clientX - r.left) / r.width * jb.audio.duration; } };
+jb.audio.addEventListener('timeupdate', () => { $('jb-fill').style.width = (jb.audio.duration ? jb.audio.currentTime / jb.audio.duration * 100 : 0) + '%'; });
+jb.audio.addEventListener('play', jbShow); jb.audio.addEventListener('pause', jbShow);
+jb.audio.addEventListener('ended', () => jbLoad(jb.i + 1, true));
+window.addEventListener('keydown', e => {
+  if ($('hub').classList.contains('hidden') || e.target.tagName === 'SELECT') return;
+  if (e.code === 'ArrowRight') $('jb-next').click(); else if (e.code === 'ArrowLeft') $('jb-prev').click();
+  else if (e.code === 'Space') { e.preventDefault(); $('jb-play').click(); }
+});
+jbShow();
 musicLabel();
 
 document.querySelectorAll('.card.live').forEach(c => c.onclick = () => {
