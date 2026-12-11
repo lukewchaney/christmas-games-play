@@ -53,11 +53,12 @@ $('music-btn').onclick = () => { Music.toggle(); musicLabel(); };
 // ---------- soundtrack sampler (main menu): flick through the candidate tracks ----------
 const jb = window.__jb = { audio: new Audio(), i: Math.max(0, Math.min(SONGS.length - 1, +(localStorage.getItem('jb_i') || 0))) };
 jb.audio.preload = 'none';
-$('jb-list').innerHTML = SONGS.map((t, i) => `<option value="${i}">${i + 1}. ${t.title}`).join('');
+$('jb-list').innerHTML = [...new Set(SONGS.map(t => t.group || 'Tracks'))].map(gr => `<optgroup label="${gr}">` + SONGS.map((t, i) => (t.group || 'Tracks') === gr ? `<option value="${i}">${i + 1}. ${t.title}` : '').join('') + '</optgroup>').join('');
 $('jb-credit').textContent = MUSIC_CREDIT;
 const jbShow = () => {
   const t = SONGS[jb.i];
-  $('jb-title').textContent = t.title; $('jb-meta').textContent = `${t.mood} · suggested for: ${t.for}`;
+  $('jb-title').textContent = t.title; $('jb-meta').textContent = `${t.group ? t.group + ' · ' : ''}${t.mood} · suggested for: ${t.for}`;
+  $('jb-credit').textContent = t.credit || MUSIC_CREDIT;
   $('jb-count').textContent = `${jb.i + 1} / ${SONGS.length}`; $('jb-list').value = jb.i;
   $('jb-play').textContent = jb.audio.paused ? '▶' : '❚❚';
 };
