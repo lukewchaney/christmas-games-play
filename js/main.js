@@ -67,9 +67,12 @@ function renderLobby() {
     b.onclick = () => { settings.map = k; save(); Sfx.play('click'); renderLobby(); };
     mp.appendChild(b);
   }
-  segs('mode-pick', 'mode'); segs('diff-pick', 'difficulty'); segs('pix-pick', 'pixelLines', Number);
-  $('team-opts').classList.toggle('hidden', settings.mode !== 'teams');
-  $('ffa-opts').classList.toggle('hidden', settings.mode === 'teams');
+  segs('mode-pick', 'mode'); segs('diff-pick', 'difficulty'); segs('pix-pick', 'pixelLines', Number); segs('vs-pick', 'vs');
+  const online = settings.vs === 'online';
+  $('team-opts').classList.toggle('hidden', online || settings.mode !== 'teams');
+  $('ffa-opts').classList.toggle('hidden', online || settings.mode === 'teams');
+  $('sb-online-opts').classList.toggle('hidden', !online);
+  renderSbOnline();
   document.querySelectorAll('#sb-lobby .stepper').forEach(st => {
     const k = st.dataset.k, min = +st.dataset.min, max = +st.dataset.max;
     st.innerHTML = `<button>−</button><span>${settings[k]}</span><button>+</button>`;
@@ -87,7 +90,44 @@ function segs(id, key, conv = String) {
 }
 $('sens').oninput = e => { settings.sensitivity = +e.target.value; save(); };
 $('lobby-back').onclick = () => { Sfx.play('click'); show('hub'); };
-$('lobby-start').onclick = () => { Sfx.play('click'); launch(); };
+$('lobby-start').onclick = () => {
+  Sfx.play('click');
+  if (settings.vs === 'online') sbNet.go({ map: settings.map, mode: settings.mode, maxCold: settings.maxCold, lives: settings.lives });
+  else launch();
+};
+// ---------- Snowball Fight online (friends, no computer players) ----------
+if (!settings.vs) settings.vs = 'cpu';
+if (!settings.server) settings.server = DEFAULT_SERVER;
+if (!settings.room) settings.room = 'christmas';
+const sbNet = new RoomNet('snowball');
+function renderSbOnline() {
+  if (!settings.name) settings.name = (JSON.parse(localStorage.getItem('mk_settings') || '{}').name) || 'Player';
+  const on = sbNet.status === 'online', n = sbNet.players.size, online = settings.vs === 'online';
+  for (const [id, k] of [['sb-server', 'server'], ['sb-room', 'room'], ['sb-name', 'name']]) if (document.activeElement !== $(id)) $(id).value = settings[k];
+  $('sb-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: sbNet.isHost ? 'Connected: you are the host (your map and rules are used)' : 'Connected: the host picks the map and starts', error: 'Could not connect' }[sbNet.status];
+  $('sb-connect').textContent = on ? 'Leave room' : 'Connect';
+  $('sb-players').textContent = on ? `In the room (${n}): ` + [...sbNet.players.values()].map(p => p.name).join(', ') : '';
+  const st = $('lobby-start');
+  if (!online) { st.disabled = false; st.textContent = 'Start snowball fight'; }
+  else if (!on) { st.disabled = true; st.textContent = 'Connect first'; }
+  else if (!sbNet.isHost) { st.disabled = true; st.textContent = 'Waiting for the host...'; }
+  else if (n < 2) { st.disabled = true; st.textContent = 'Waiting for a friend to join...'; }
+  else { st.disabled = false; st.textContent = 'Start online fight'; }
+}
+for (const [id, k] of [['sb-server', 'server'], ['sb-room', 'room'], ['sb-name', 'name']]) $(id).oninput = e => { settings[k] = e.target.value.trim(); save(); };
+$('sb-connect').onclick = () => {
+  Sfx.play('click');
+  if (sbNet.status === 'online') { sbNet.close(); renderLobby(); return; }
+  if (!settings.server) { $('sb-net-status').textContent = 'Type the server address first'; return; }
+  sbNet.connect(settings.server, settings.room, settings.name || 'Player');
+};
+sbNet.on.change = () => { if (!$('sb-lobby').classList.contains('hidden')) renderLobby(); };
+sbNet.on.error = msg => { $('sb-net-status').textContent = msg; };
+sbNet.on.start = m => launchOnline(m);
+function launchOnline(m) {
+  const o = m.opts || {};
+  startGame(() => new SnowballGame({ ...settings, map: MAPS[o.map] ? o.map : settings.map, mode: o.mode === 'teams' ? 'teams' : 'ffa', maxCold: +o.maxCold || settings.maxCold, lives: +o.lives || settings.lives, online: { net: sbNet, order: m.order || [] } }, () => {}), 0.1);
+}
 
 // Start a game: on a phone / tablet there's no mouse lock, the touch controls take over (shared/touch.js).
 function startGame(make, vol) {
@@ -254,9 +294,9 @@ function launchHunt(m) {
 }
 
 $('pause-resume').onclick = resume;
-$('pause-restart').onclick = () => launch();
+$('pause-restart').onclick = () => (game && game.online ? leaveGame('lobby') : launch());
 $('pause-quit').onclick = () => leaveGame('lobby');
-$('res-again').onclick = () => launch();
+$('res-again').onclick = () => (game && game.online ? leaveGame('lobby') : launch());
 $('res-lobby').onclick = () => leaveGame('lobby');
 $('res-menu').onclick = () => leaveGame('hub');
 

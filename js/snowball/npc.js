@@ -51,6 +51,11 @@ function think(game, f) {
   if (f.busy) return;
 
   const prev = ai.mode;
+  if (game.meleeOnly) {                 // Ice Rink: chip an icicle from the ice ('gather' looks down + right-clicks), then go bonk
+    ai.mode = f.icicle ? (best && bestVis ? 'melee' : 'hunt') : 'gather';
+    if (ai.mode !== prev) ai.fails = 0;
+    return;
+  }
   if (prev === 'hide' && f.snow < 2 && ai.hitT < 6) return;          // stay behind the wall and restock
   if (f.icicle && best && bestVis && bestD < 14 && (f.snow === 0 || bestD < 6)) ai.mode = 'melee';
   else if (f.snow === 0) {
@@ -158,7 +163,7 @@ export function updateNpc(game, f, dt) {
         const dx = f.pos.x - t.pos.x, dz = f.pos.z - t.pos.z, d = Math.hypot(dx, dz) || 1;
         wx = dx / d; wz = dz / d; ai.wantYaw = yawTo(wx, wz); break;
       }
-      if (f.snow >= CFG.maxSnow) { ai.mode = 'hunt'; break; }
+      if (f.snow >= CFG.maxSnow || (game.meleeOnly && f.icicle)) { ai.mode = 'hunt'; break; }
       game.selectSlot(f, 0);
       ai.wantPitch = -0.85;
       if (ai.side <= 0 && Math.abs(f.pitch + 0.85) < 0.1) {

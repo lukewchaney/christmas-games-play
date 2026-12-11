@@ -943,6 +943,6 @@ function buildRink(w) {
 export const MAPS = {
   park: { name: 'Park', blurb: 'Open snowy park with pine trees, hedges and a gazebo to hide behind.', build: buildPark, sky: { top: 0x9d8fd0, horizon: 0xe6dcef } },
   fort: { name: 'Snow Fort', blurb: 'A snow castle on a hill: frozen moat, outer and inner walls with ramparts, and a two-storey keep on the summit.', build: buildFort, sky: { top: 0x8f9bd6, horizon: 0xdde4f3 } },
-  rink: { name: 'Ice Rink', blurb: 'A huge outdoor skating rink: glide fast on the ice, reload from the snow banks round the edge.', build: buildRink, sky: { top: 0x8a94d0, horizon: 0xe8dcec } },
+  rink: { name: 'Ice Rink', blurb: 'A huge outdoor skating rink, icicles only: right-click the ice to chip one out, then skate in and bonk.', build: buildRink, sky: { top: 0x8a94d0, horizon: 0xe8dcec } },
   village: { name: 'Snow Village', blurb: 'Igloos and log cabins around a big Christmas tree. Icicles on every roof.', build: buildVillage, sky: { top: 0xa08cc8, horizon: 0xf0d8d8 } },
 };

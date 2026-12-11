@@ -15,7 +15,7 @@ export const CFG = {
   standH: 1.8, crouchH: 1.35, eyeStand: 1.62, eyeCrouch: 1.12, radius: 0.36, hitR: 0.4,
   throwSpeed: 21, ballR: 0.11, ballGravity: 9.8,
   reach: 3.6, buildReach: 5, maxSnow: 3,
-  gatherTime: 0.55, icicleTime: 0.35, buildTime: 2.0, throwCd: 0.45, swingTime: 0.4, icicleRange: 2.4,
+  gatherTime: 0.55, chipTime: 0.8, icicleTime: 0.35, buildTime: 2.0, throwCd: 0.45, swingTime: 0.4, icicleRange: 2.4,
   respawnTime: 4, icicleRespawn: 25, icicleCold: 4, snowballCold: 1,
 };
 
@@ -33,11 +33,13 @@ const V = () => new THREE.Vector3();
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const css = hex => '#' + hex.toString(16).padStart(6, '0');
+import { SnowOnline } from './online.js';
+import { PLAYER_COLORS } from '../shared/net.js';
 
 class Fighter {
   constructor(game, o) {
     this.game = game;
-    this.id = o.id; this.name = o.name; this.team = o.team; this.isPlayer = !!o.isPlayer;
+    this.id = o.id; this.name = o.name; this.team = o.team; this.isPlayer = !!o.isPlayer; this.remote = !!o.remote;
     this.coat = o.coat; this.color = o.color;
     this.pos = V(); this.vel = V(); this.wish = V();
     this.yaw = 0; this.pitch = 0; this.crouch = false; this.crouchT = 0; this.onGround = true; this.wantJump = false;
@@ -119,6 +121,7 @@ export class SnowballGame {
     this.$ = id => document.getElementById(id);
     this.keys = new Set();
     this.state = 'countdown'; this.stateT = 3.6; this.lastCount = 4;
+    this.meleeOnly = opts.map === 'rink';       // the Ice Rink: icicles only (chipped from the ice), no snowballs
     this.paused = true; this.time = 0;
     this.projectiles = []; this.feedItems = [];
     this.tmpO = V(); this.tmpD = V(); this.tmpV = V();
@@ -243,6 +246,7 @@ export class SnowballGame {
   }
 
   setupFighters() {
+    if (this.opts.online) return this.setupOnlineFighters();
     const o = this.opts, fighters = this.fighters = [];
     let id = 0, names = [...NAMES].sort(() => Math.random() - 0.5);
     const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -269,6 +273,29 @@ export class SnowballGame {
       else s = all[used.all++ % all.length];
       this.placeAt(f, s);
     }
+  }
+
+  // Online: one fighter per player in the room (no computer players). Teams alternate down the join order.
+  setupOnlineFighters() {
+    const o = this.opts, net = o.online.net, fighters = this.fighters = [];
+    const order = o.online.order.filter(id => id === net.id || net.players.has(id));
+    if (!order.includes(net.id)) order.push(net.id);
+    this.online = new SnowOnline(this, net);
+    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+    order.forEach((nid, i) => {
+      const me = nid === net.id, team = o.mode === 'teams' ? (i % 2 ? 'B' : 'A') : 'P' + i;
+      const coat = o.mode === 'teams' ? TEAMS[team].coat : parseInt(PLAYER_COLORS[i % PLAYER_COLORS.length].slice(1), 16);
+      const color = o.mode === 'teams' ? TEAMS[team].css : PLAYER_COLORS[i % PLAYER_COLORS.length];
+      const f = new Fighter(this, { id: i, name: me ? 'You' : net.name(nid), team, coat, color, isPlayer: me, remote: !me, hat: pick(HATS), scarf: o.mode === 'teams' ? TEAMS[team].scarf : pick(SCARVES), skin: SKIN_TONES[nid % SKIN_TONES.length] });
+      fighters.push(f); this.online.add(nid, f);
+      if (me) this.player = f;
+      // the same spawn spots on every screen, spread out
+      const list = o.mode === 'teams' ? this.world.spawns[team] : this.world.spawns.all;
+      const k = o.mode === 'teams' ? Math.floor(i / 2) : Math.floor(i * list.length / order.length);
+      const s = list[k % list.length];
+      f.pos.set(s.x, 0, s.z); f.pos.y = this.world.floorAt(s.x, s.z, CFG.radius, this.world.groundY(s.x, s.z) + 0.38); f.yaw = s.yaw;
+      if (f.net) f.net.to.copy(f.pos);
+    });
   }
 
   placeAt(f, s) {
@@ -392,6 +419,7 @@ export class SnowballGame {
   startAction(f, name, dur, data = null) {
     f.action = name; f.actionT = 0; f.actionDur = dur; f.actionData = data;
     if (name === 'gather') this.sound('gather', f);
+    if (name === 'chip') this.sound('scoop', f);
     if (name === 'build') this.sound('build', f);
   }
 
@@ -405,10 +433,12 @@ export class SnowballGame {
       if (f.icicle === 0 && f.isPlayer) this.hint('No icicle. Right-click one hanging from a roof or tree, then bonk someone with it.');
     } else {
       const plan = this.dugoutPlan(f);
-      if (plan && plan.wall) { this.world.removeWall(plan.wall); this.particles.burst(this.tmpO.copy(plan.wall.mesh.position), 30, 4, 3); this.sound('scoop', f); return true; }
+      if (plan && plan.wall) { if (this.online && f.isPlayer) this.online.sendUnwall(plan.wall); this.world.removeWall(plan.wall); this.particles.burst(this.tmpO.copy(plan.wall.mesh.position), 30, 4, 3); this.sound('scoop', f); return true; }
       if (!plan) { if (f.isPlayer) this.hint('Look at flat, snowy ground nearby to dig a snow fort.'); return false; }
       if (!plan.ok) { if (f.isPlayer) this.hint('No room for a snow fort there.'); return false; }
-      this.startAction(f, 'build', CFG.buildTime, { group: this.world.addDugout(plan.segs, f) }); return true;
+      this.startAction(f, 'build', CFG.buildTime, { group: this.world.addDugout(plan.segs, f) });
+      if (this.online && f.isPlayer) this.online.sendDig(plan, CFG.buildTime);
+      return true;
     }
     return false;
   }
@@ -420,11 +450,16 @@ export class SnowballGame {
       if (f.icicle > 0) { if (f.isPlayer) this.hint('You can only carry one icicle.'); return false; }
       this.startAction(f, 'icicle', CFG.icicleTime, a.icicle); return true;
     }
+    if (a.ice) {                          // chip an icicle out of the ice
+      if (f.icicle > 0) { if (f.isPlayer) this.hint('You can only carry one icicle.'); return false; }
+      this.startAction(f, 'chip', CFG.chipTime); return true;
+    }
+    if (a.snow && this.meleeOnly) { if (f.isPlayer) this.hint('Ice Rink: icicles only! Right-click the ice to chip one.'); return false; }
     if (a.snow) {
       if (f.snow >= CFG.maxSnow) { if (f.isPlayer) this.hint('Your hands are full: 3 snowballs.'); return false; }
       this.startAction(f, 'gather', CFG.gatherTime); return true;
     }
-    if (f.isPlayer) this.hint(a.ice ? "That's ice. Find some snow!" : 'Look down at the snow to make a snowball.');
+    if (f.isPlayer) this.hint(this.meleeOnly ? 'Look down at the ice to chip an icicle.' : 'Look down at the snow to make a snowball.');
     return false;
   }
 
@@ -474,10 +509,15 @@ export class SnowballGame {
     const a = f.action, data = f.actionData;
     f.action = null;
     if (a === 'gather') { f.snow = Math.min(CFG.maxSnow, f.snow + 1); this.selectSlot(f, 0); }
+    else if (a === 'chip') {
+      f.icicle = 1; this.selectSlot(f, 1); this.sound('icicle', f);
+      this.particles.burst(this.tmpO.set(f.pos.x - Math.sin(f.yaw) * 0.8, f.pos.y + 0.1, f.pos.z - Math.cos(f.yaw) * 0.8), 14, 2, 2);
+    }
     else if (a === 'icicle') {
       if (data.available) {
         data.available = false; data.mesh.visible = false; data.respawn = CFG.icicleRespawn;
         f.icicle = 1; this.selectSlot(f, 1); this.sound('icicle', f);
+        if (this.online && f.isPlayer) this.online.sendIcicle(data);
       }
     } else if (a === 'build') {
       this.world.setDugout(data.group, 1);
@@ -498,13 +538,15 @@ export class SnowballGame {
     const mesh = new THREE.Mesh(this.ballGeo, this.mats.snow); mesh.castShadow = true;
     mesh.position.copy(p); this.scene.add(mesh);
     this.projectiles.push({ pos: p, vel: v, owner: f, mesh, life: 5 });
+    if (this.online && f.isPlayer) this.online.sendThrow({ pos: p, vel: v });
     this.sound('throw', f);
     if (f.snow === 0 && !f.isPlayer && f.icicle) this.selectSlot(f, 1);
   }
 
-  swingIcicle(f) { f.swingT = CFG.swingTime; f.swingHit = 0.12; this.sound('swing', f); }
+  swingIcicle(f) { f.swingT = CFG.swingTime; f.swingHit = 0.12; this.sound('swing', f); }   // (online: the bonk or a miss is sent from resolveSwing)
 
   resolveSwing(f) {
+    if (f.remote) return;                // their own screen works it out
     const fwd = f.forward(V());
     let best = null, bestD = CFG.icicleRange;
     for (const e of this.fighters) {
@@ -514,8 +556,14 @@ export class SnowballGame {
       if ((dx * fwd.x + dz * fwd.z) / (d || 1) < 0.5) continue;
       best = e; bestD = d;
     }
-    if (!best) return;
+    if (!best) { if (this.online && f.isPlayer) this.online.sendSwing(); return; }
     f.icicle = 0;
+    if (this.online && best.remote) {    // tell them; their screen adds the cold
+      this.online.sendBonk(best, CFG.icicleCold);
+      this.particles.burst(V().set(best.pos.x, best.pos.y + 1.2, best.pos.z), 26, 4, 3); this.sound('shatter', best);
+      if (f.snow > 0) this.selectSlot(f, 0);
+      return;
+    }
     this.particles.burst(V().set(best.pos.x, best.pos.y + 1.2, best.pos.z), 26, 4, 3);
     this.sound('shatter', best);
     this.applyCold(best, CFG.icicleCold, f, 'icicle');
@@ -530,7 +578,7 @@ export class SnowballGame {
     t.hitFlash = 1; t.lastHitBy = by;
     by.stats.hits++;
     if (by.isPlayer) { this.$('sb-hitmarker').classList.remove('show'); void this.$('sb-hitmarker').offsetWidth; this.$('sb-hitmarker').classList.add('show'); Sfx.play('hitmarker'); }
-    if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); }
+    if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); if (this.online) this.online.sendHit(by, kind); }
     if (t.ai) npcOnHit(this, t, by);
     if (t.cold >= this.opts.maxCold) this.knockOut(t, by, kind);
   }
@@ -539,6 +587,7 @@ export class SnowballGame {
     t.out = true; t.lives--; t.stats.frozen++; by.stats.outs++;
     t.action = null; t.snow = 0; t.icicle = 0; t.fallT = 0; t.crouch = false;
     this.feed(by, t, kind);
+    if (this.online && t.isPlayer) this.online.sendOut(by, kind);
     if (t.isPlayer) Sfx.play('frozen'); else if (by.isPlayer) Sfx.play('ko');
     if (t.lives > 0) t.respawnT = CFG.respawnTime;
     else { t.eliminated = true; t.place = this.fighters.filter(f => !f.eliminated).length + 1; }
@@ -575,7 +624,7 @@ export class SnowballGame {
   frame = (now) => {
     this.raf = requestAnimationFrame(this.frame);
     const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
-    if (!this.paused) this.update(dt);
+    if (!this.paused || this.online) this.update(dt);     // online: the fight goes on while you're paused
     this.render(dt);
   };
 
@@ -595,7 +644,7 @@ export class SnowballGame {
     const live = this.state !== 'countdown';
 
     // player intent
-    if (!p.out && live) {
+    if (!p.out && live && !this.paused) {
       const tm = this.touch ? this.touch.move : { f: 0, s: 0 };
       const f = clamp((this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) + tm.f, -1, 1);
       const s = clamp((this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) + tm.s, -1, 1);
@@ -605,9 +654,11 @@ export class SnowballGame {
     } else p.wish.set(0, 0, 0);
 
     for (const f of this.fighters) {
+      if (f.remote) { this.online.step(f, dt); continue; }
       if (!f.isPlayer && live && this.state === 'play' && !f.out) updateNpc(this, f, dt);
       this.updateFighter(f, dt, live);
     }
+    if (this.online) this.online.tick(performance.now());
     this.updateProjectiles(dt);
     this.world.update(dt, this.time);
     this.updateGhost();
@@ -640,11 +691,11 @@ export class SnowballGame {
       if (!f.eliminated && this.state === 'play') { f.respawnT -= dt; if (f.respawnT <= 0) this.respawn(f); }
     }
     // crouch blend (being out = lying down, handled by the model)
-    f.crouchT = clamp(f.crouchT + (f.crouch || f.action === 'gather' ? 1 : -1) * dt * 7, 0, 1);
+    f.crouchT = clamp(f.crouchT + (f.crouch || f.action === 'gather' || f.action === 'chip' ? 1 : -1) * dt * 7, 0, 1);
 
     // horizontal movement
     let speed = f.crouch ? CFG.crouchWalk : CFG.walk;
-    if (f.action === 'gather' || f.action === 'build') speed *= 0.25;
+    if (f.action === 'gather' || f.action === 'chip' || f.action === 'build') speed *= 0.25;
     if (!live) speed = 0;
     const tx = f.wish.x * speed, tz = f.wish.z * speed;
     f.skating = f.onGround && this.world.onIce(f.pos.x, f.pos.z);
@@ -689,7 +740,7 @@ export class SnowballGame {
       const s = 1 - f.swingT / CFG.swingTime;
       P.armR.rotation.x = s < 0.3 ? lerp(0.6, 2.9, s / 0.3) : lerp(2.9, 0.5, (s - 0.3) / 0.7);
     }
-    if (f.action === 'gather') { P.armL.rotation.x = P.armR.rotation.x = 0.9 + Math.sin(f.actionT * 18) * 0.15; }
+    if (f.action === 'gather' || f.action === 'chip') { P.armL.rotation.x = P.armR.rotation.x = 0.9 + Math.sin(f.actionT * 18) * 0.15; }
     if (f.action === 'build') { P.armL.rotation.x = P.armR.rotation.x = 0.7 + Math.sin(f.actionT * 14) * 0.4; }
     if (f.action === 'icicle') { P.armR.rotation.x = 2.8; }
     // held item
@@ -720,7 +771,7 @@ export class SnowballGame {
           const dx = f.pos.x - pr.pos.x, dz = f.pos.z - pr.pos.z;
           if (dx * dx + dz * dz > R * R || pr.pos.y < f.pos.y || pr.pos.y > f.pos.y + f.height + 0.05) continue;
           this.splat(pr);
-          if (this.isEnemy(pr.owner, f)) this.applyCold(f, CFG.snowballCold, pr.owner, 'snowball');
+          if (this.isEnemy(pr.owner, f) && (!this.online || f === this.player)) this.applyCold(f, CFG.snowballCold, pr.owner, 'snowball');
           break;
         }
         if (!pr.dead && (w.solidAt(pr.pos, 0.04) || pr.life <= 0)) this.splat(pr);
@@ -797,6 +848,7 @@ export class SnowballGame {
     if (p.action) {
       const s = Math.sin(p.actionT / p.actionDur * Math.PI);
       if (p.action === 'gather') { rig.position.y -= s * 0.3; rig.rotation.x = -s * 0.7; }
+      if (p.action === 'chip') { rig.position.y -= s * 0.3 + Math.abs(Math.sin(p.actionT * 22)) * 0.05; rig.rotation.x = -s * 0.7; }
       if (p.action === 'icicle') { rig.position.y += s * 0.2; rig.rotation.x = s * 0.8; }
       if (p.action === 'build') {             // three shovelfuls: jab the blade into the snow, lift the scoop, toss it onto the fort
         const c = (p.actionT / p.actionDur * 3) % 1, ease = t => t * t * (3 - 2 * t);
@@ -894,12 +946,14 @@ export class SnowballGame {
     if (this.hintT > 0) prompt = this.hintText;
     else if (!p.out && this.state === 'play') {
       if (p.action === 'gather') prompt = 'Packing a snowball...';
+      else if (p.action === 'chip') prompt = 'Chipping an icicle out of the ice...';
       else if (p.action === 'build') prompt = 'Digging a snow fort...';
       else {
         const a = this.aimTarget(p);
         if (a.icicle) prompt = p.icicle ? 'You already have an icicle' : '<b>Right-click</b> grab icicle';
         else if (p.slot === 2) prompt = a.wall ? '<b>Left-click</b> knock down snow fort' : this.ghost.visible ? (this.ghostOk ? '<b>Left-click</b> dig a snow fort · <b>Scroll</b> turn it' : "Can't dig here: find flat, open snow") : 'Look at the snowy ground to dig a snow fort';
-        else if (a.snow && p.snow < 3) prompt = '<b>Right-click</b> make a snowball';
+        else if (a.ice && !p.icicle) prompt = '<b>Right-click</b> chip an icicle from the ice';
+        else if (a.snow && p.snow < 3 && !this.meleeOnly) prompt = '<b>Right-click</b> make a snowball';
       }
     }
     this.setText('sb-prompt', prompt);
@@ -970,6 +1024,7 @@ export class SnowballGame {
   }
 
   dispose() {
+    if (this.online) this.online.dispose();
     cancelAnimationFrame(this.raf);
     if (this.touch) this.touch.dispose();
     document.removeEventListener('keydown', this.onKeyDown);

@@ -55,6 +55,19 @@
       <div class="col">
         <h3>Map</h3>
         <div id="map-pick" class="map-pick"></div>
+        <h3>Play against</h3>
+        <div class="seg-btns" id="vs-pick">
+          <button data-v="cpu">Computer players</button>
+          <button data-v="online">Friends online</button>
+        </div>
+        <div id="sb-online-opts">
+          <p class="muted small">2 to 8 players. Everyone types the same room and presses Connect; the host (first one in) picks the map, mode and rules, then starts. Teams: players take turns going Red, Green, Red...</p>
+          <div class="row"><label>Room</label><input type="text" id="sb-room" maxlength="24"></div>
+          <div class="row"><label>Your name</label><input type="text" id="sb-name" maxlength="16"></div>
+          <div class="row"><button id="sb-connect" class="ghost">Connect</button><span id="sb-net-status" class="muted small"></span></div>
+          <div id="sb-players" class="muted small"></div>
+          <div class="row"><label>Server</label><input type="text" id="sb-server" placeholder="wss://lukespc.tail361810.ts.net/sled"></div>
+        </div>
         <h3>Mode</h3>
         <div class="seg-btns" id="mode-pick">
           <button data-v="ffa">Free-for-all</button>
@@ -83,7 +96,7 @@
         <ul class="howto">
           <li><b>WASD</b> move · <b>Space</b> jump · <b>C</b> crouch</li>
           <li><b>1</b> Snowball: right-click snow to make one (carry 3), left-click to throw. <b>+1 cold</b></li>
-          <li><b>2</b> Icicle: right-click one on a roof or tree, left-click to swing it like a club: it shatters on a bonk. <b>+4 cold</b></li>
+          <li><b>2</b> Icicle: right-click one on a roof or tree (or right-click ice to chip one out), left-click to swing it like a club: it shatters on a bonk. <b>+4 cold</b></li>
           <li><b>3</b> Shovel: look at flat snow (green outline), scroll to turn it, left-click to dig a snow fort, crouch inside</li>
           <li><b>Tab</b> scores · <b>M</b> music · <b>Esc</b> pause</li>
         </ul>
