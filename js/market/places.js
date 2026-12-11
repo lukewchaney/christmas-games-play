@@ -2,7 +2,7 @@
 //   church()   detailed outside, and you can walk in: pews, candles, chandeliers, an altar with a golden cross
 //   nativity() the stable under the star (far away; reached from the altar cross, a door leads back)
 //   rink()     the market's medium skating rink
-//   cottage()  the Cosy Cottage (door -> Tree Decorating)   sledSign() the way up to the Sled Hill (-> Sled Race)
+//   cottage()  the Cozy Cottage (door -> Tree Decorating)   sledSign() the way up to the Sled Hill (-> Sled Race)
 import * as THREE from 'three';
 import { makePineTree, makeLampPost, makePerson, shadowAll } from '../shared/winter.js';
 import { HALF, smat, canvasTex, gableGeo, roof, signTex } from './build.js';
@@ -197,7 +197,10 @@ export function church(w) {
     }
     const t = makePineTree(w.m, 3.6, 1.3); t.position.set(sd * 5.3, AY - 0.1, -ND + 1.4); g.add(t);
     const tw = new THREE.Vector3(sd * 5.3, 0, Z0 - ND + 1.4);
-    w.fairy(Array.from({ length: 40 }, (_, k) => { const tt = k / 39, an = tt * Math.PI * 8, y = AY + 0.6 + tt * 2.7, r = 1.3 * (1 - tt) + 0.1; return [tw.x + Math.cos(an) * r, y, tw.z + Math.sin(an) * r]; }), { spacing: 0.22, sag: 0, size: 0.04 });
+    // lights spiral up the branches: makePineTree(h 3.6, r 1.3) has 3 cones starting 1.1 m up; follow the outside of whichever cone is widest
+    const TH = 3.6, TR = 1.3, base = AY - 0.1;
+    const rad = y => { let r = 0; for (let i = 0; i < 3; i++) { const y0 = 1.1 + i * TH * 0.22, hh = TH * 0.42, rr = TR * (1 - i * 0.27); if (y >= y0 && y <= y0 + hh) r = Math.max(r, rr * (1 - (y - y0) / hh)); } return r; };
+    w.fairy(Array.from({ length: 70 }, (_, k) => { const tt = k / 69, an = tt * Math.PI * 9, y = 1.2 + tt * 2.75, r = rad(y) * 0.92 + 0.06; return [tw.x + Math.cos(an) * r, base + y, tw.z + Math.sin(an) * r]; }), { spacing: 0.22, sag: 0, size: 0.04 });
     w.boxes.push({ min: new THREE.Vector3(sd * 5.3 - 1.0, 0, Z0 - ND + 0.4), max: new THREE.Vector3(sd * 5.3 + 1.0, 3, Z0 - ND + 2.4), move: true });
   }
   // a pulpit on the left, a brass lectern with the big book on the right
@@ -430,7 +433,7 @@ export function rink(w, cx, cz, hx, hz) {
   w.rink = { x: cx, z: cz, hx, hz };
 }
 
-// ---------- the Cosy Cottage (-> Tree Decorating) ----------
+// ---------- the Cozy Cottage (-> Tree Decorating) ----------
 export function cottage(w, x, z, rotY) {
   const g = new THREE.Group(), m = w.m;
   const L = 6, D = 5, Hw = 2.8;
@@ -444,7 +447,7 @@ export function cottage(w, x, z, rotY) {
   g.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.0, 0.08), smat(0x7a1f17)), 0, 1.0, D / 2 + 0.04));
   g.add(at(new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.07, 6, 12), m.pine), 0, 1.6, D / 2 + 0.1));
   for (const wx of [-1.9, 1.9]) { g.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 0.06), w.mk.winGlow), wx, 1.5, D / 2 + 0.03)); g.add(at(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.1, 0.2), m.snow), wx, 1.02, D / 2 + 0.08)); }
-  const t = signTex('Cosy Cottage', '#5a1f12');
+  const t = signTex('Cozy Cottage', '#5a1f12');
   g.add(at(new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.6), new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.45 })), 0, 2.45, D / 2 + 0.06));
   shadowAll(g);
   w.add(g, x, 0, z, rotY);
@@ -453,7 +456,7 @@ export function cottage(w, x, z, rotY) {
   const fwd = new THREE.Vector3(Math.sin(rotY), 0, Math.cos(rotY));
   const door = new THREE.Vector3(x, 0, z).addScaledVector(fwd, D / 2 + 0.3);
   const l = new THREE.PointLight(0xffb060, 6, 6, 1.6); l.position.copy(door).setY(2.4).addScaledVector(fwd, 0.6); w.scene.add(l);
-  (w.links ||= []).push({ x: door.x, z: door.z, kind: 'tree', text: 'Go into the Cosy Cottage and decorate the tree', r: 2.6 });
+  (w.links ||= []).push({ x: door.x, z: door.z, kind: 'tree', text: 'Go into the Cozy Cottage and decorate the tree', r: 2.6 });
 }
 
 // ---------- the signpost up to the Sled Hill (-> Sled Race) ----------

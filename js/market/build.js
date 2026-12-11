@@ -181,7 +181,7 @@ export const STALLS = [
   { name: 'Sparklers', kind: 'sparkler', item: 'sparkler', sign: '#1f2a4a', say: 'Hold it out and write your name in the air!' },
   { name: 'Marshmallows', kind: 'marsh', item: 'marshmallow', sign: '#5a3a2a', say: 'Toasted over the coals, golden and gooey.' },
   { name: 'Wreaths & Mistletoe', kind: 'wreath', item: 'mistletoe', sign: '#1f5131', say: 'Hang a sprig over the door. You never know!' },
-  { name: 'Christmas Trees', kind: 'trees', item: null, sign: '#23452f', say: 'Fresh from the forest. Take one to the Cosy Cottage and decorate it!' },
+  { name: 'Christmas Trees', kind: 'trees', item: null, sign: '#23452f', say: 'Fresh from the forest. Take one to the Cozy Cottage and decorate it!' },
 ];
 const SW = 3.4, SD = 2.3, WALL_H = 2.35;
 

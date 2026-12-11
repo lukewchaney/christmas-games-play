@@ -239,14 +239,23 @@ export class SledGame {
   // ---------- one sled ----------
   step(r, inp, dt) {
     const S = SLED, lay = this.lay;
-    if (r.state === 'done') {                             // over the line: swing hard to one side and skid to a stop
-      if (r.turnDir === undefined) r.turnDir = -1;           // everyone pulls off to the same side, so they end up together
-      r.heading += (r.turnDir * 1.4 - r.heading) * Math.min(1, dt * 5);
-      r.speed = Math.max(0, r.speed - (5 + r.speed * 0.7) * dt);
-      r.x += Math.sin(r.heading) * r.speed * dt; r.z -= Math.cos(r.heading) * r.speed * dt; r.h = 0;
-      if (Math.abs(r.x) > HALFW - 1) { r.x = Math.sign(r.x) * (HALFW - 1); r.speed *= 1 - 3 * dt; }
-      if (r.speed > 3 && Math.random() < dt * 30) this.puff(r, 2, true);
-      if (r.speed < 0.25 && !r.off) this.getOff(r);
+    if (r.state === 'done') {                             // over the line: steer to your own parking spot at the side and stop there
+      const pk = this.parkSpot(r), dx = pk.x - r.x, dz = pk.z - r.z, d = Math.hypot(dx, dz);
+      if (!r.parked) {
+        const want = Math.atan2(dx, -dz);                     // heading convention: x += sin(h), z -= cos(h)
+        let dh = want - r.heading; while (dh > Math.PI) dh -= Math.PI * 2; while (dh < -Math.PI) dh += Math.PI * 2;
+        r.heading += Math.max(-2.2 * dt, Math.min(2.2 * dt, dh));
+        const cap = Math.max(0.8, d * 1.1);                     // ease off as you get close
+        r.speed = Math.min(Math.max(r.speed - (2 + r.speed * 0.25) * dt, Math.min(1.5, d * 2 + 0.3)), cap);   // keep creeping until you're there
+        const step = Math.min(r.speed * dt, d);
+        r.x += Math.sin(r.heading) * step; r.z -= Math.cos(r.heading) * step; r.h = 0;
+        if (r.speed > 4 && Math.random() < dt * 30) this.puff(r, 2, true);
+        if (d < 0.35) { r.parked = true; r.speed = 0; }
+      } else {                                                // parked: swing round to face the middle
+        const face = pk.side < 0 ? Math.PI / 2 : -Math.PI / 2;
+        r.heading += (face - r.heading) * Math.min(1, dt * 3);
+        if (!r.off && Math.abs(face - r.heading) < 0.1) this.getOff(r);
+      }
       return;
     }
     if (r.state === 'crash') {
@@ -315,46 +324,55 @@ export class SledGame {
     if (r.z <= this.finishZ && !r.finish) { r.finish = this.raceT; r.state = 'done'; this.onFinish(r); }
   }
   // ---------- after the race: off the sleds, and shake hands ----------
+  // Finishing order gives each racer a slot: a parking spot for the sled (alternating left / right edge of the run-out,
+  // filling down the hill) and a standing spot in the middle further down (pairs face each other: 1st with 2nd, 3rd with 4th...).
+  slotOf(r) { if (r.slot === undefined) r.slot = this.nextSlot = (this.nextSlot ?? -1) + 1; return r.slot; }
+  parkSpot(r) {
+    const k = this.slotOf(r), side = k % 2 ? 1 : -1, row = Math.floor(k / 2);
+    return { x: side * (HALFW - 2.2), z: this.finishZ - 16 - row * 2.8, side };
+  }
+  meetSpot(r) {
+    const k = this.slotOf(r), side = k % 2 ? 1 : -1, row = Math.floor(k / 2);
+    return { x: side * 0.5, z: this.finishZ - 30 - row * 2.4, yaw: side < 0 ? -Math.PI / 2 : Math.PI / 2 };   // face your partner across the middle
+  }
+  partnerOf(r) { const k = this.slotOf(r), want = k % 2 ? k - 1 : k + 1; return this.racers.find(q => q.slot === want && !q.ghost) || null; }
   getOff(r) {
     const P = r.model.P;
     if (r.ghost) return;
     r.model.root.updateMatrixWorld(true);
     this.scene.attach(P.root);
-    const side = r.turnDir || 1, perp = { x: Math.cos(r.heading), z: Math.sin(r.heading) };   // step off on the downhill side of the sled
-    const x = r.x + perp.x * 0.9 * side, z = r.z + perp.z * 0.9 * side;
-    P.root.position.set(x, this.gy(z), z); P.root.rotation.set(0, -r.heading, 0); P.root.scale.setScalar(0.95);
+    const side = this.parkSpot(r).side, x = r.x - side * 0.9, z = r.z;           // step off on the side nearer the middle
+    P.root.position.set(x, this.gy(z), z); P.root.rotation.set(0, side < 0 ? -Math.PI / 2 : Math.PI / 2, 0); P.root.scale.setScalar(0.95);
     P.hips.position.y = 0.8; P.legL.rotation.x = P.legR.rotation.x = 0; P.armL.rotation.x = P.armR.rotation.x = 0; P.armL.rotation.z = P.armR.rotation.z = 0; P.upper.rotation.x = 0;
-    r.off = { P, x, z, yaw: -r.heading, state: 'stand', t: 0, partner: null, shook: false, animT: 0 };
+    r.off = { P, x, z, yaw: P.root.rotation.y, state: 'walk', t: 0, shook: false, animT: 0 };
   }
   updateOff(dt) {
-    const offs = this.racers.filter(r => r.off);
-    for (const r of offs) {
-      const o = r.off; o.t += dt;
-      if (o.state === 'stand' || o.state === 'done') {         // find someone to shake hands with
-        const wait = o.state === 'stand' ? 0.6 : 99;
-        if (o.t > wait && !o.partner) {
-          let q = offs.find(s => s !== r && !s.off.partner && s.off.state === 'stand' && s.off.t > 0.6);
-          if (!q && o.t > 3 && o.state === 'stand') q = offs.filter(s => s !== r && !s.off.partner && s.off.state === 'done').sort((a, b) => Math.hypot(a.off.x - o.x, a.off.z - o.z) - Math.hypot(b.off.x - o.x, b.off.z - o.z))[0];
-          if (q) { o.partner = q; q.off.partner = r; o.state = q.off.state = 'walk'; o.t = q.off.t = 0; }
-        }
-      }
-      const P = o.P;
-      if (o.state === 'walk') {
-        const q = o.partner.off, dx = q.x - o.x, dz = q.z - o.z, d = Math.hypot(dx, dz);
-        o.yaw = Math.atan2(-dx, -dz);
-        if (d > 0.95) { const st = Math.min(d - 0.85, 1.7 * dt); o.x += dx / d * st; o.z += dz / d * st; o.animT += dt * 7; }
-        else if (q.state === 'walk' || q.state === 'shake') { o.state = q.state = 'shake'; o.t = q.t = 0; }
-        const sw = d > 0.95 ? Math.sin(o.animT) * 0.5 : 0;
-        P.legL.rotation.x = sw; P.legR.rotation.x = -sw; P.armL.rotation.x = -sw * 0.7; P.armR.rotation.x = sw * 0.7;
+    const solo = this.racers.filter(r => !r.ghost).length === 1;
+    for (const r of this.racers) {
+      const o = r.off; if (!o) continue;
+      o.t += dt;
+      const P = o.P, m = this.meetSpot(r), q = this.partnerOf(r), qo = q && q.off;
+      let walking = false;
+      if (o.state === 'walk') {                                // to your own spot in the middle
+        const dx = m.x - o.x, dz = m.z - o.z, d = Math.hypot(dx, dz);
+        if (d > 0.05) { const st = Math.min(d, 2.6 * dt); o.x += dx / d * st; o.z += dz / d * st; o.yaw = Math.atan2(-dx, -dz); walking = true; o.animT += dt * 9; }
+        else { o.state = solo ? 'wave' : 'wait'; o.t = 0; }
+      } else if (o.state === 'wait' || (o.state === 'wave' && !o.shook)) {
+        o.yaw = m.yaw;
+        if (qo && !qo.shook && (qo.state === 'wait' || qo.state === 'wave')) { o.state = qo.state = 'shake'; o.t = qo.t = 0; }   // both here: shake hands
+        else if (o.state === 'wait' && o.t > 6) { o.state = 'wave'; o.t = 0; }               // partner still racing (or none): wave meanwhile
       } else if (o.state === 'shake') {
-        const q = o.partner.off; o.yaw = Math.atan2(-(q.x - o.x), -(q.z - o.z));
-        P.legL.rotation.x = P.legR.rotation.x = 0; P.armL.rotation.x = 0;
-        P.armR.rotation.x = 1.2 + Math.sin(o.t * 13) * 0.16; P.armR.rotation.z = 0.25;      // reach out and pump
-        if (o.t > 2.2) { o.state = 'done'; o.t = 0; o.shook = true; o.shookAt = this.time; o.partner = null; P.armR.rotation.set(0, 0, 0); }
-      } else if (o.state === 'done') {                       // happy: a little wave now and then
-        P.armR.rotation.x = Math.sin(o.t * 2) > 0.6 ? 2.8 : 0; P.armR.rotation.z = Math.sin(o.t * 2) > 0.6 ? Math.sin(o.t * 12) * 0.3 : 0;
-      }
+        o.yaw = m.yaw;
+        if (o.t > 2.2) { o.state = 'wave'; o.t = 0; o.shook = true; }
+      } else o.yaw = m.yaw;
+      // pose
+      const sw = walking ? Math.sin(o.animT) * 0.5 : 0;
+      P.legL.rotation.x = sw; P.legR.rotation.x = -sw; P.armL.rotation.x = -sw * 0.7;
+      if (o.state === 'shake') { P.armR.rotation.x = 1.2 + Math.sin(o.t * 13) * 0.16; P.armR.rotation.z = 0.25; }       // reach out and pump
+      else if (o.state === 'wave') { const up = Math.sin(o.t * 2) > -0.2; P.armR.rotation.x = up ? 2.8 : 0; P.armR.rotation.z = up ? Math.sin(o.t * 12) * 0.3 : 0; }
+      else { P.armR.rotation.x = sw * 0.7; P.armR.rotation.z = 0; }
       P.root.position.set(o.x, this.gy(o.z), o.z); P.root.rotation.y += ((((o.yaw - P.root.rotation.y) + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 8);
+      if (o.state === 'wave' && o.waveSince === undefined) o.waveSince = this.time;
     }
   }
   crash(r, o, side) {
@@ -398,7 +416,7 @@ export class SledGame {
     }
     const going = this.state !== 'count';
     for (const r of this.racers) {
-      if (r.remote) { if (r.tx !== undefined) { const k = Math.min(1, dt * 10); r.x += (r.tx - r.x) * k; r.z += (r.tz - r.z) * k; r.h += (r.th - r.h) * k; r.heading = r.theading; } if (r.state === 'done' && r.speed < 0.3 && !r.off) this.getOff(r); continue; }
+      if (r.remote) { if (r.tx !== undefined) { const k = Math.min(1, dt * 10); r.x += (r.tx - r.x) * k; r.z += (r.tz - r.z) * k; r.h += (r.th - r.h) * k; r.heading = r.theading; } if (r.state === 'done' && r.speed < 0.3 && !r.off) { this.slotOf(r); this.getOff(r); } continue; }
       if (r.ghost) continue;
       if (!going) continue;
       const inp = r.isPlayer ? (r.state === 'done' ? { steer: 0, tuck: false, brake: true } : this.input()) : this.botInput(r, dt);
@@ -426,7 +444,7 @@ export class SledGame {
     if (this.opts.net && this.opts.mode === 'online') this.opts.net.sendState(p.finish ? { ...p, state: 'done' } : p, performance.now());
     // the race is over for you: show the results a moment after you cross the line
     this.updateOff(dt);
-    if (p.finish && this.state !== 'done' && ((p.off && p.off.shook && this.time - p.off.shookAt > 1.2) || (p.off && this.racers.filter(r => !r.ghost).length === 1 && p.off.t > 1.5) || this.time - this.finishShownAt > 8)) { this.state = 'done'; this.showResults(); }
+    if (p.finish && this.state !== 'done' && ((p.off && p.off.waveSince !== undefined && this.time - p.off.waveSince > 1.5) || this.time - this.finishShownAt > 25)) { this.state = 'done'; this.showResults(); }
     this.updateSpray(dt);
     if (Math.floor(this.time * 3) !== Math.floor((this.time - dt) * 3)) for (const l of this.lights) twinkleLights(l, this.time);
     // spray from moving sleds
@@ -474,12 +492,12 @@ export class SledGame {
     if (this.ghost) this.ghost.model.root.visible = !this.ghost.done;
     if (this.wind) this.updateWind(dt);
     // camera above and behind the player, looking down the hill
-    const p = this.player, cam = this.camera, py = this.gy(p.z) + p.h;
-    const want = new THREE.Vector3(p.x * 0.8, py + 9.5, p.z + 9);
+    const p = this.player, cam = this.camera, F = p.off ? { x: p.off.x, z: p.off.z, h: 0 } : p, py = this.gy(F.z) + F.h;
+    const want = new THREE.Vector3(F.x * 0.8, py + 9.5, F.z + 9);
     if (!this.camInit) { cam.position.copy(want); this.camInit = true; }
     cam.position.lerp(want, Math.min(1, dt * 4));
     if (this.shake > 0) { this.shake -= dt; cam.position.x += (Math.random() - 0.5) * this.shake; cam.position.y += (Math.random() - 0.5) * this.shake; }
-    cam.lookAt(p.x * 0.9, py - 1.2, p.z - 8);
+    cam.lookAt(F.x * 0.9, py - 1.2, F.z - 8);
     if (this.sun) { this.sun.position.set(p.x + 20, py + 40, p.z + 25); this.sun.target.position.set(p.x, py, p.z - 8); }
     this.snow.update(dt, cam.position); if (this.sky) this.sky.position.copy(cam.position); this.snow.points.position.y = cam.position.y - 22;
     const r = this.renderer;

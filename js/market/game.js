@@ -1,4 +1,4 @@
-// Christmas Market: a cosy first-person walk round an evening market square. No goal and no score: buy a hot
+// Christmas Market: a cozy first-person walk round an evening market square. No goal and no score: buy a hot
 // chocolate, shake a snow globe, hang an ornament on the big tree, ride the carousel, sit in Santa's sleigh,
 // listen to the carol singers. Same pixel-art look as Snowball Fight (shared/pixel.js).
 import * as THREE from 'three';

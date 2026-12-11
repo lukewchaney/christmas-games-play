@@ -178,7 +178,7 @@ tr.me td { font-weight: 700; } tr.gone td { opacity: .5; }
 .t-cross { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; pointer-events: none;
   background: linear-gradient(#fff,#fff) center/2px 100% no-repeat, linear-gradient(#fff,#fff) center/100% 2px no-repeat; opacity: .85; filter: drop-shadow(0 0 1px #000); }
 
-/* ---------- Christmas Tree (Cosy Cottage) ---------- */
+/* ---------- Christmas Tree (Cozy Cottage) ---------- */
 #tr-hud { position: absolute; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 2px #000; }
 #tr-dot { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 0 2px #000; }
 #tr-prompt { position: absolute; top: 57%; left: 0; right: 0; text-align: center; font-size: 17px; line-height: 1.7; }

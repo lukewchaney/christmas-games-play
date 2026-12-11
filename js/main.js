@@ -204,7 +204,7 @@ function launch() { startGame(() => new SnowballGame({ ...settings }, () => {}),
 function launchMarket() { startGame(() => new MarketGame({ pixelLines: settings.pixelLines, sensitivity: settings.sensitivity, onLink }), 0.16); }
 // Christmas Tree: no lobby either; the tree is saved in this browser.
 function launchTree() { startGame(() => new TreeGame({ pixelLines: settings.pixelLines, sensitivity: settings.sensitivity }), 0.16); }
-// The market's Cosy Cottage door and Sled Hill sign open the other games.
+// The market's Cozy Cottage door and Sled Hill sign open the other games.
 function onLink(kind) {
   if (kind === 'tree') launchTree();
   if (kind === 'sled') { if (game) { game.dispose(); game = null; } Music.setVolume(0.32); openSledLobby(); }
@@ -314,7 +314,7 @@ function renderMarketLobby() {
     : 'Wander the market at your own pace: no goal, no score.';
   $('mk-howto').innerHTML = hunt
     ? '<li>Everyone in the same <b>room</b> presses <b>Connect</b>, then <b>Ready</b>. The host (first one in) picks how many things; the hunt starts as soon as everyone is ready.</li><li>Your list is in the top left. Little things are tucked beside stalls, benches, trees and lamp posts: they glow a little. <b>E</b> or <b>click</b> to pick one up.</li><li>Some things on the list you <b>buy</b> at a stall.</li><li>Got everything? Go <b>home</b>: your apartment door has a beam of light in your colour over it. First one through their own door wins.</li><li><b>WASD</b> walk · <b>Shift</b> hurry · <b>Tab</b> hide the list · <b>Esc</b> pause (the hunt keeps going!)</li>'
-    : '<li><b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away</li><li>Hang an ornament on the big tree, ride the carousel, visit the church, skate on the rink.</li><li>The Cosy Cottage door opens the Christmas Tree game; the Sled Hill sign opens Sled Race.</li>';
+    : '<li><b>WASD</b> walk · <b>Shift</b> hurry · <b>E</b> buy / sit / ride · <b>Click</b> use what you hold · <b>Q</b> put it away</li><li>Hang an ornament on the big tree, ride the carousel, visit the church, skate on the rink.</li><li>The Cozy Cottage door opens the Christmas Tree game; the Sled Hill sign opens Sled Race.</li>';
   document.querySelectorAll('#mk-lobby .stepper').forEach(st => {
     const k = st.dataset.k, min = +st.dataset.min, max = +st.dataset.max;
     st.innerHTML = `<button>−</button><span>${mk[k]}</span><button>+</button>`;

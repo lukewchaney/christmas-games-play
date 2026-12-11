@@ -1,4 +1,4 @@
-// Christmas Tree: decorate the tree in the Cosy Cottage (first person, solo, no score).
+// Christmas Tree: decorate the tree in the Cozy Cottage (first person, solo, no score).
 //   Right-click a box = take that decoration in your hand (right-click another box to swap).
 //   Left-click the tree = put one on (you keep holding it, so you can keep going).
 //   Strings (lights, garland, tinsel, beads): each click adds a point and the string runs on from the last one.
@@ -18,7 +18,8 @@ const SAVE_KEY = 'ct_tree_v1';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const V = () => new THREE.Vector3();
 // the tree: 5 tiers of cones (no snow indoors) standing at TX, TZ
-const TX = 0, TZ = -1.4, TH = 2.75, TRAD = 1.12, TBASE = 0.45;
+const TX = 0, TZ = -1.4, TH = 2.1, TRAD = 1.0, TBASE = 0.45;   // with the star on top it reaches ~2.7 m (the ceiling is 3 m)
+const OLD_TREE = { TH: 2.75, TRAD: 1.12 };                       // saves from before the tree was made shorter get moved onto it
 const TIERS = Array.from({ length: 5 }, (_, i) => ({ r: TRAD * (1 - i * 0.17), h: TH * 0.36, y0: TBASE + i * TH * 0.15 }));
 const TOP = TBASE + 4 * TH * 0.15 + TH * 0.36;
 // A string's clicked points, filled in so it wraps round the cone's surface (a straight line between two clicks cuts through the tree).
@@ -208,7 +209,7 @@ export class TreeGame {
     for (const z of [fz - 0.95, fz + 0.95]) { add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8), mat(0xf6f1e4)), -RX + 0.85, 1.35, z); this.flames.push(add(new THREE.Mesh(new THREE.SphereGeometry(0.018, 5, 4), new THREE.MeshBasicMaterial({ color: 0xffd060 })), -RX + 0.85, 1.47, z)); }
     this.fireLight = new THREE.PointLight(0xff8a3a, 6, 8, 1.4); this.fireLight.position.set(-RX + 1.2, 0.7, fz); scene.add(this.fireLight);
     // armchair by the fire with a mug on a side table, a rug, a bookshelf, a rocking horse
-    const chair = new THREE.Group(); chair.position.set(-3.0, 0, 2.6); chair.rotation.y = -2.3; scene.add(chair);
+    const chair = new THREE.Group(); chair.position.set(-3.0, 0, 2.6); chair.rotation.y = Math.atan2(1.5, 2.3); scene.add(chair);   // facing the fire
     const cm = mat(0x7a1f17, { roughness: 1 });
     for (const [x, y, z, sx, sy, sz] of [[0, 0.3, 0, 0.8, 0.3, 0.75], [0, 0.75, 0.33, 0.8, 0.7, 0.18], [-0.38, 0.5, 0, 0.14, 0.4, 0.75], [0.38, 0.5, 0, 0.14, 0.4, 0.75]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), cm); b.position.set(x, y, z); chair.add(b); }
     w.cyl(-3.0, 2.6, 0.5, 0, 1);
@@ -484,12 +485,18 @@ export class TreeGame {
   // ---------- saving ----------
   save() {
     const r = v => Math.round(v * 1000) / 1000;
-    const data = { decos: this.decos.map(D => ({ kind: D.kind, x: r(D.x), y: r(D.y), z: r(D.z), ry: r(D.ry), seed: r(D.seed) })), strings: this.strings.filter(S => S.pts.length > 1 || S === this.chain).map(S => ({ kind: S.kind, pts: S.pts.map(p => [r(p.x), r(p.y), r(p.z)]) })) };
+    const data = { v: 2, decos: this.decos.map(D => ({ kind: D.kind, x: r(D.x), y: r(D.y), z: r(D.z), ry: r(D.ry), seed: r(D.seed) })), strings: this.strings.filter(S => S.pts.length > 1 || S === this.chain).map(S => ({ kind: S.kind, pts: S.pts.map(p => [r(p.x), r(p.y), r(p.z)]) })) };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch {}
   }
   load() {
     let data = null; try { data = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch {}
     if (!data) return;
+    if (!data.v) {                                         // an older, taller tree: squash its decorations onto this one
+      const ky = TH / OLD_TREE.TH, kr = TRAD / OLD_TREE.TRAD;
+      const fit = (x, y, z) => y <= TBASE ? [x, y, z] : [TX + (x - TX) * kr, TBASE + (y - TBASE) * ky, TZ + (z - TZ) * kr];
+      for (const d of data.decos || []) { if (d.kind === 'present') continue; if (d.kind === 'star') { d.y = TOP - 0.08; continue; } [d.x, d.y, d.z] = fit(d.x, d.y, d.z); }
+      for (const st of data.strings || []) st.pts = st.pts.map(q => fit(...q));
+    }
     for (const d of data.decos || []) this.addDeco(d, true);
     for (const s of data.strings || []) { const S = { kind: s.kind, pts: s.pts.map(p => new THREE.Vector3(...p)), obj: null }; this.strings.push(S); this.buildString(S); }
     if ((data.decos || []).length + (data.strings || []).length) this.toast('Welcome back!', 'Your tree is just as you left it', 3.5);
@@ -576,7 +583,7 @@ export class TreeGame {
   // ---------- HUD ----------
   setupHud() {
     this.$('tr-hud').classList.remove('hidden'); this.$('tr-pause').classList.toggle('hidden', !this.paused);
-    this.toast('The Cosy Cottage', 'Right-click a box to pick up a decoration, left-click the tree to put it on', 4.5);
+    this.toast('The Cozy Cottage', 'Right-click a box to pick up a decoration, left-click the tree to put it on', 4.5);
   }
   set(id, html) { if (this._hud[id] !== html) { this._hud[id] = html; this.$(id).innerHTML = html; } }
   toast(big, small = '', t = 2.6) { this.$('tr-toast').innerHTML = `<div class="big">${big}</div>${small ? `<div class="small">${small}</div>` : ''}`; this.$('tr-toast').classList.add('show'); this.toastT = t; }
