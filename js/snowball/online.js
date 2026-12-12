@@ -17,25 +17,29 @@ export class SnowOnline {
     this.byId = new Map();          // net id -> fighter
     this.botOwner = null;           // net id of the player whose browser runs the bots (the host)
     this.bots = [];                 // the bots this browser runs (host only)
+    this.owners = new Map();        // bot id -> net id of whoever took it over (out players can take over a bot)
     this.lastSend = 0;
     this.saved = { relay: net.on.relay, left: net.on.left };
     net.on.relay = (id, d) => this.onRelay(id, d);
     net.on.left = id => this.onLeft(id);
   }
   netId(f) { for (const [id, x] of this.byId) if (x === f) return id; return -1; }
-  who(f) { return f && !f.isPlayer ? { b: this.netId(f) } : {}; }     // a bot's message says which bot it is
+  // a message about a bot says which bot (bots have string ids: 'b0'...), also when a player has taken it over
+  who(f) { const id = f ? this.netId(f) : -1; return typeof id === 'string' ? { b: id } : {}; }
+  ownerOf(b) { return this.owners.get(b) ?? this.botOwner; }    // whose browser is in charge of bot b
   add(id, f) {
     this.byId.set(id, f);
-    if (f.remote) {
-      f.net = { to: f.pos.clone(), yaw: f.yaw, pitch: 0, seen: false };
-      const tag = nameTag(THREE, f.name, f.color); tag.position.y = 2.25; f.model.root.add(tag);
-    }
+    if (f.remote) { f.net = { to: f.pos.clone(), yaw: f.yaw, pitch: 0, seen: false }; this.retag(f); }
+  }
+  retag(f) {
+    if (f.tag) f.model.root.remove(f.tag);
+    f.tag = nameTag(THREE, f.name, f.color); f.tag.position.y = 2.25; f.model.root.add(f.tag);
   }
 
   // every frame: tell the others where you are (and where your bots are), at most 12 times a second
   tick(now) {
     if (now - this.lastSend < 83) return; this.lastSend = now;
-    this.net.relay(this.stateOf(this.g.player));
+    this.net.relay({ ...this.stateOf(this.g.player), ...this.who(this.g.player) });
     if (this.bots.length) this.net.relay({ k: 'bs', l: this.bots.map(f => ({ ...this.stateOf(f), b: this.netId(f) })) });
   }
   stateOf(p) {
@@ -78,8 +82,10 @@ export class SnowOnline {
 
   onRelay(id, d) {
     const g = this.g;
-    if ((d.b != null || d.k === 'bs') && id !== this.botOwner) return;     // only the host speaks for the bots
-    if (d.k === 'bs') { if (Array.isArray(d.l)) for (const e of d.l) { const f = this.byId.get(e.b); if (f && f.remote) this.applyState(f, e); } return; }
+    if (d.b != null && id !== this.ownerOf(d.b)) return;     // only whoever is in charge of a bot speaks for it
+    if (d.k === 'bs') { if (id === this.botOwner && Array.isArray(d.l)) for (const e of d.l) { const f = this.byId.get(e.b); if (f && f.remote && this.ownerOf(e.b) === id) this.applyState(f, e); } return; }
+    if (d.k === 'take') { if (this.net.id === this.botOwner) this.grant(id, d.bot); return; }       // (host) someone out asks for a bot
+    if (d.k === 'took') { if (id === this.botOwner) this.applyTook(d.bot, d.to); return; }          // the host said yes
     const f = this.byId.get(d.b != null ? d.b : id);                        // who did it: the sender, or one of the host's bots
     if (!f || !f.remote) return;
     switch (d.k) {
@@ -136,10 +142,41 @@ export class SnowOnline {
     }
   }
 
+  // ---------- taking over a computer player (when you're out of lives) ----------
+  canTakeOver(f) {
+    const b = this.netId(f), me = this.byId.get(this.net.id), g = this.g;
+    return typeof b === 'string' && !this.owners.has(b) && !f.out && !f.eliminated && g.state === 'play'
+      && this.g.player.eliminated && (g.opts.mode !== 'teams' || (me && f.team === me.team));
+  }
+  askTakeOver(f) {
+    const b = this.netId(f);
+    if (this.net.id === this.botOwner) this.grant(this.net.id, b); else this.net.relay({ k: 'take', bot: b });
+  }
+  // host: the first one to ask gets it; out players only, and in Teams only a bot on their own team
+  grant(who, b) {
+    const f = this.byId.get(b), asker = this.byId.get(who), g = this.g;
+    if (!f || typeof b !== 'string' || this.owners.has(b) || f.out || f.eliminated || g.state !== 'play') return;
+    if (!asker || !asker.eliminated || (g.opts.mode === 'teams' && asker.team !== f.team)) return;
+    this.net.relay({ k: 'took', bot: b, to: who });
+    this.applyTook(b, who);
+  }
+  applyTook(b, to) {
+    const f = this.byId.get(b), g = this.g;
+    if (!f || this.owners.has(b)) return;
+    this.owners.set(b, to);
+    const i = this.bots.indexOf(f); if (i >= 0) this.bots.splice(i, 1);     // (host) stop running it
+    f.ai = null;
+    const base = f.baseName || f.name;
+    if (to === this.net.id) { f.name = `You (as ${base})`; if (f.tag) { f.model.root.remove(f.tag); f.tag = null; } g.becomeFighter(f); return; }
+    if (!f.remote) { f.remote = true; f.action = null; f.net = { to: f.pos.clone(), yaw: f.yaw, pitch: f.pitch, seen: true }; }
+    f.name = `${this.net.name(to)} (as ${base})`; this.retag(f);
+    g.toast(`${this.net.name(to)} took over ${base}`, '', 1.6);
+  }
+
   onLeft(id) {
     const g = this.g, gone = [this.byId.get(id)];
-    // the host left: nobody is running the bots any more, so they leave too
-    if (id === this.botOwner) for (const [bid, f] of this.byId) if (typeof bid === 'string' && f.remote) gone.push(f);
+    // computer players that player was in charge of leave too (the host's untaken bots, or a bot they took over)
+    for (const [bid, f] of this.byId) if (typeof bid === 'string' && f.remote && this.ownerOf(bid) === id) gone.push(f);
     let any = false;
     for (const f of gone) {
       if (!f || f.eliminated) continue;

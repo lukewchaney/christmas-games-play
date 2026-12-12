@@ -304,6 +304,7 @@ export class SnowballGame {
       if (o.mode === 'teams') { const a = fighters.filter(f => f.team === 'A').length, b = fighters.filter(f => f.team === 'B').length; team = a <= b ? 'A' : 'B'; }   // fill the smaller team
       const coat = o.mode === 'teams' ? TEAMS[team].coat : FFA_COATS[n % FFA_COATS.length];
       const f = new Fighter(this, { id: n, name: names[i % names.length], team, coat, color: o.mode === 'teams' ? TEAMS[team].css : css(coat), remote: !runHere, hat: pick(HATS), scarf: o.mode === 'teams' ? TEAMS[team].scarf : pick(SCARVES), skin: SKIN_TONES[(i * 3 + 1) % SKIN_TONES.length] });
+      f.baseName = f.name;
       if (runHere) { initNpc(f, o.difficulty); this.online.bots.push(f); }
       fighters.push(f); this.online.add('b' + i, f);
     }
@@ -338,6 +339,27 @@ export class SnowballGame {
     this.placeAt(f, best);
   }
 
+  // Online, out of lives: take over the computer player you're watching (the host's browser says yes or no).
+  tryTakeOver() {
+    if (!this.online || !this.player.eliminated || this.state !== 'play') return;
+    const f = this.spectating;
+    if (!f || !this.online.canTakeOver(f)) { this.hint(this.opts.mode === 'teams' ? 'Watch a computer player on your team, then press E to take over' : 'Watch a computer player, then press E to take over'); return; }
+    this.online.askTakeOver(f);
+    this.hint(`Taking over ${f.name}...`);
+  }
+  // you are now fighter f (a computer player you took over): input, camera and HUD follow this.player
+  becomeFighter(f) {
+    const old = this.player;
+    old.isPlayer = false;
+    f.isPlayer = true; f.remote = false; f.ai = null; f.wish.set(0, 0, 0);
+    if (f.model) f.model.root.visible = false;
+    if (this.spectating === f) this.spectating = null;
+    this.player = f;
+    this.selectSlot(f, f.slot);
+    this.hintT = 0;
+    this.toast(`You took over ${f.baseName}!`, 'Back in the fight', 2.2);
+  }
+
   // ---------- input ----------
   bindInput() {
     const c = this.canvas;
@@ -351,6 +373,7 @@ export class SnowballGame {
       if (e.code.startsWith('Digit')) { const n = +e.code.slice(5) - 1; if (n >= 0 && n < 3) this.selectSlot(p, n); }
       if (e.code === 'KeyM') Music.toggle();
       if (e.code === 'Enter' && this.player.eliminated && this.state === 'play') this.endMatch(true);
+      if (e.code === 'KeyE') this.tryTakeOver();
     };
     this.onKeyUp = e => { this.keys.delete(e.code); if (e.code === 'Tab') this.showScores = false; };
     this.onMouseMove = e => {
@@ -388,15 +411,15 @@ export class SnowballGame {
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('contextmenu', this.onContext);
     if (isTouch()) {          // phone / tablet: arrow pad, jump/crouch button, Throw + Make buttons (shared/touch.js)
-      const p = this.player;
+      const P = () => this.player;          // (this.player can change: taking over a computer player online)
       this.touch = new TouchControls({
-        onLook: (dx, dy) => { const s = 0.0022 * this.opts.sensitivity; p.yaw -= dx * s; p.pitch = clamp(p.pitch - dy * s, -1.45, 1.45); },
-        onJump: () => { if (p.crouch) p.crouch = false; else p.wantJump = true; }, onCrouch: () => { p.crouch = !p.crouch; },
-        onPrimary: d => { if (!d) return; Sfx.unlock(); if (p.eliminated) this.spectate++; else this.primary(p); },
-        onSecondary: d => { if (d && !p.eliminated) this.secondary(p); },
+        onLook: (dx, dy) => { const p = P(), s = 0.0022 * this.opts.sensitivity; p.yaw -= dx * s; p.pitch = clamp(p.pitch - dy * s, -1.45, 1.45); },
+        onJump: () => { const p = P(); if (p.crouch) p.crouch = false; else p.wantJump = true; }, onCrouch: () => { const p = P(); p.crouch = !p.crouch; },
+        onPrimary: d => { if (!d) return; Sfx.unlock(); const p = P(); if (p.eliminated) this.spectate++; else this.primary(p); },
+        onSecondary: d => { const p = P(); if (d && !p.eliminated) this.secondary(p); else if (d && this.online) this.tryTakeOver(); },
         onPause: () => this.setPaused(true),
         labels: { primary: 'Throw', secondary: 'Make' },
-        extra: [{ label: 'Switch', on: () => this.selectSlot(p, (p.slot + 1) % 3) }, { label: 'Turn fort', on: () => { this.dugRot = (this.dugRot + 1) % 4; } }, { label: 'Scores', on: () => { this.showScores = !this.showScores; } }],
+        extra: [{ label: 'Switch', on: () => { const p = P(); this.selectSlot(p, (p.slot + 1) % 3); } }, { label: 'Turn fort', on: () => { this.dugRot = (this.dugRot + 1) % 4; } }, { label: 'Scores', on: () => { this.showScores = !this.showScores; } }],
       });
     }
   }
@@ -850,6 +873,7 @@ export class SnowballGame {
     if (this.spectating && this.spectating !== viewer && this.spectating.model && !this.spectating.eliminated) this.spectating.model.root.visible = true;
     this.spectating = viewer !== p ? viewer : null;
     if (this.spectating) this.spectating.model.root.visible = false;
+    if (p.model) p.model.root.visible = false;          // a computer player you took over: you're behind its eyes now
 
     this.updateViewModel(dt);
     const r = this.renderer;
@@ -955,23 +979,24 @@ export class SnowballGame {
 
   updateHud(dt) {
     const p = this.player, mc = this.opts.maxCold;
-    // cold bar
+    // cold bar, lives and items: yours, or (out and watching someone) theirs
+    const w = this.spectating || p;
     const segs = this.$('sb-coldbar').children;
-    const key = p.cold + '/' + mc;
+    const key = w.cold + '/' + mc + (w === p ? '' : w.name);
     if (this._hudCache.cold !== key) {
       this._hudCache.cold = key;
-      for (let i = 0; i < segs.length; i++) segs[i].classList.toggle('on', i < p.cold);
-      this.$('sb-coldlabel').textContent = `Cold ${p.cold}/${mc}`;
+      for (let i = 0; i < segs.length; i++) segs[i].classList.toggle('on', i < w.cold);
+      this.$('sb-coldlabel').textContent = w === p ? `Cold ${w.cold}/${mc}` : `${w.name}: cold ${w.cold}/${mc}`;
     }
-    this.$('sb-frost').style.opacity = p.out ? 0.95 : (p.cold / mc) * 0.8;
-    this.setText('sb-lives', p.eliminated ? 'Out' : `Lives ${'❄'.repeat(Math.min(p.lives, 9))}`);
+    this.$('sb-frost').style.opacity = w.out ? 0.95 : (w.cold / mc) * 0.8;
+    this.setText('sb-lives', w.eliminated ? 'Out' : `Lives ${'❄'.repeat(Math.min(w.lives, 9))}`);
     // inventory
     const slots = this.$('sb-inv').children;
-    const inv = [`${p.snow}/3`, p.icicle ? '1/1' : '0/1', ''];
+    const inv = [`${w.snow}/3`, w.icicle ? '1/1' : '0/1', ''];
     for (let i = 0; i < 3; i++) {
-      slots[i].classList.toggle('sel', p.slot === i);
+      slots[i].classList.toggle('sel', w.slot === i);
       const c = slots[i].querySelector('.count'); if (c.textContent !== inv[i]) c.textContent = inv[i];
-      slots[i].classList.toggle('empty', (i === 0 && p.snow === 0) || (i === 1 && !p.icicle));
+      slots[i].classList.toggle('empty', (i === 0 && w.snow === 0) || (i === 1 && !w.icicle));
     }
     // prompt
     let prompt = '';
@@ -1000,7 +1025,7 @@ export class SnowballGame {
     // respawn / spectate text
     let sub = '';
     if (p.out && !p.eliminated && this.state === 'play') sub = `Thawing out... ${Math.max(0, Math.ceil(p.respawnT))}`;
-    if (this.spectating) sub = `Watching <b style="color:${this.spectating.color}">${this.spectating.name}</b> · click: next · Enter: results`;
+    if (this.spectating) sub = `Watching <b style="color:${this.spectating.color}">${this.spectating.name}</b> · click: next` + (this.online && this.online.canTakeOver(this.spectating) ? ` · <b>${this.touch ? "Make" : "E"}</b>: take over` : '') + ' · Enter: results';
     this.setText('sb-sub', sub);
     // toast + feed timers
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) this.$('sb-toast').classList.remove('show');
