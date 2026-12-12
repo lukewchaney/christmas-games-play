@@ -34,7 +34,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const css = hex => '#' + hex.toString(16).padStart(6, '0');
 import { SnowOnline } from './online.js';
-import { PLAYER_COLORS } from '../shared/net.js';
+import { PLAYER_COLORS, rng } from '../shared/net.js';
 
 class Fighter {
   constructor(game, o) {
@@ -276,7 +276,7 @@ export class SnowballGame {
     }
   }
 
-  // Online: one fighter per player in the room (no computer players). Teams alternate down the join order.
+  // Online: one fighter per player in the room, plus the computer players the host asked for. Teams: each player picks; bots fill the smaller team.
   setupOnlineFighters() {
     const o = this.opts, net = o.online.net, fighters = this.fighters = [];
     const order = o.online.order.filter(id => id === net.id || net.players.has(id));
@@ -290,9 +290,27 @@ export class SnowballGame {
       const f = new Fighter(this, { id: i, name: me ? 'You' : net.name(nid), team, coat, color, isPlayer: me, remote: !me, hat: pick(HATS), scarf: o.mode === 'teams' ? TEAMS[team].scarf : pick(SCARVES), skin: SKIN_TONES[nid % SKIN_TONES.length] });
       fighters.push(f); this.online.add(nid, f);
       if (me) this.player = f;
-      // the same spawn spots on every screen, spread out
-      const list = o.mode === 'teams' ? this.world.spawns[team] : this.world.spawns.all;
-      const k = o.mode === 'teams' ? order.slice(0, i).filter(q => ((o.online.teams && o.online.teams[q]) || (order.indexOf(q) % 2 ? 'B' : 'A')) === team).length : Math.floor(i * list.length / order.length);
+    });
+    // computer players: the host's browser runs them (ids 'b0', 'b1'...); on everyone else's screen they're remote,
+    // like the other players. Names and teams come from the start seed, so they match on every screen.
+    const nb = Math.max(0, Math.min(o.online.bots | 0, 12 - order.length));
+    const runHere = o.online.botHost === net.id;
+    this.online.botOwner = o.online.botHost ?? null;
+    const rnd = rng(o.online.seed || 1), names = [...NAMES];
+    for (let i = names.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [names[i], names[j]] = [names[j], names[i]]; }
+    for (let i = 0; i < nb; i++) {
+      const n = order.length + i;
+      let team = 'P' + n;
+      if (o.mode === 'teams') { const a = fighters.filter(f => f.team === 'A').length, b = fighters.filter(f => f.team === 'B').length; team = a <= b ? 'A' : 'B'; }   // fill the smaller team
+      const coat = o.mode === 'teams' ? TEAMS[team].coat : FFA_COATS[n % FFA_COATS.length];
+      const f = new Fighter(this, { id: n, name: names[i % names.length], team, coat, color: o.mode === 'teams' ? TEAMS[team].css : css(coat), remote: !runHere, hat: pick(HATS), scarf: o.mode === 'teams' ? TEAMS[team].scarf : pick(SCARVES), skin: SKIN_TONES[(i * 3 + 1) % SKIN_TONES.length] });
+      if (runHere) { initNpc(f, o.difficulty); this.online.bots.push(f); }
+      fighters.push(f); this.online.add('b' + i, f);
+    }
+    // the same spawn spots on every screen, spread out
+    fighters.forEach((f, i) => {
+      const list = o.mode === 'teams' ? this.world.spawns[f.team] : this.world.spawns.all;
+      const k = o.mode === 'teams' ? fighters.slice(0, i).filter(q => q.team === f.team).length : Math.floor(i * list.length / fighters.length);
       const s = list[k % list.length];
       f.pos.set(s.x, 0, s.z); f.pos.y = this.world.floorAt(s.x, s.z, CFG.radius, this.world.groundY(s.x, s.z) + 0.38); f.yaw = s.yaw;
       if (f.net) f.net.to.copy(f.pos);
@@ -438,7 +456,7 @@ export class SnowballGame {
       if (!plan) { if (f.isPlayer) this.hint('Look at flat, snowy ground nearby to dig a snow fort.'); return false; }
       if (!plan.ok) { if (f.isPlayer) this.hint('No room for a snow fort there.'); return false; }
       this.startAction(f, 'build', CFG.buildTime, { group: this.world.addDugout(plan.segs, f) });
-      if (this.online && f.isPlayer) this.online.sendDig(plan, CFG.buildTime);
+      if (this.online && !f.remote) this.online.sendDig(plan, CFG.buildTime, f);
       return true;
     }
     return false;
@@ -450,7 +468,7 @@ export class SnowballGame {
     if (f.slot === 2) {                   // shovel: knock down a snow fort that someone dug (the map's own walls stay)
       if (a.wall) {
         const wl = a.wall;
-        if (this.online && f.isPlayer) this.online.sendUnwall(wl);
+        if (this.online && !f.remote) this.online.sendUnwall(wl, f);
         this.world.removeWall(wl); this.particles.burst(this.tmpO.copy(wl.mesh.position), 30, 4, 3); this.sound('scoop', f);
         return true;
       }
@@ -528,7 +546,7 @@ export class SnowballGame {
       if (data.available) {
         data.available = false; data.mesh.visible = false; data.respawn = CFG.icicleRespawn;
         f.icicle = 1; this.selectSlot(f, 1); this.sound('icicle', f);
-        if (this.online && f.isPlayer) this.online.sendIcicle(data);
+        if (this.online && !f.remote) this.online.sendIcicle(data, f);
       }
     } else if (a === 'build') {
       this.world.setDugout(data.group, 1);
@@ -549,7 +567,7 @@ export class SnowballGame {
     const mesh = new THREE.Mesh(this.ballGeo, this.mats.snow); mesh.castShadow = true;
     mesh.position.copy(p); this.scene.add(mesh);
     this.projectiles.push({ pos: p, vel: v, owner: f, mesh, life: 5 });
-    if (this.online && f.isPlayer) this.online.sendThrow({ pos: p, vel: v });
+    if (this.online && !f.remote) this.online.sendThrow({ pos: p, vel: v }, f);
     this.sound('throw', f);
     if (f.snow === 0 && !f.isPlayer && f.icicle) this.selectSlot(f, 1);
   }
@@ -567,10 +585,10 @@ export class SnowballGame {
       if ((dx * fwd.x + dz * fwd.z) / (d || 1) < 0.5) continue;
       best = e; bestD = d;
     }
-    if (!best) { if (this.online && f.isPlayer) this.online.sendSwing(); return; }
+    if (!best) { if (this.online) this.online.sendSwing(f); return; }
     f.icicle = 0;
-    if (this.online && best.remote) {    // tell them; their screen adds the cold
-      this.online.sendBonk(best, CFG.icicleCold);
+    if (this.online) this.online.sendBonk(best, CFG.icicleCold, f);   // everyone sees it; only the target's own screen adds the cold
+    if (this.online && best.remote) {
       this.particles.burst(V().set(best.pos.x, best.pos.y + 1.2, best.pos.z), 26, 4, 3); this.sound('shatter', best);
       if (f.snow > 0) this.selectSlot(f, 0);
       return;
@@ -589,7 +607,8 @@ export class SnowballGame {
     t.hitFlash = 1; t.lastHitBy = by;
     by.stats.hits++;
     if (by.isPlayer) { this.$('sb-hitmarker').classList.remove('show'); void this.$('sb-hitmarker').offsetWidth; this.$('sb-hitmarker').classList.add('show'); Sfx.play('hitmarker'); }
-    if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); if (head) this.hint('Hit in the head! +2 cold'); if (this.online) this.online.sendHit(by, kind, head); }
+    if (t.isPlayer) { Sfx.play('hitme'); this.screenSplat(kind); if (head) this.hint('Hit in the head! +2 cold'); }
+    if (this.online && !t.remote) this.online.sendHit(by, kind, head, t);   // you or (on the host) a bot: tell the others
     if (head && by.isPlayer) this.hint('Headshot! +2 cold');
     if (t.ai) npcOnHit(this, t, by);
     if (t.cold >= this.opts.maxCold) this.knockOut(t, by, kind);
@@ -599,7 +618,7 @@ export class SnowballGame {
     t.out = true; t.lives--; t.stats.frozen++; by.stats.outs++;
     t.action = null; t.snow = 0; t.icicle = 0; t.fallT = 0; t.crouch = false;
     this.feed(by, t, kind);
-    if (this.online && t.isPlayer) this.online.sendOut(by, kind);
+    if (this.online && !t.remote) this.online.sendOut(by, kind, t);
     if (t.isPlayer) Sfx.play('frozen'); else if (by.isPlayer) Sfx.play('ko');
     if (t.lives > 0) t.respawnT = CFG.respawnTime;
     else { t.eliminated = true; t.place = this.fighters.filter(f => !f.eliminated).length + 1; }
@@ -785,7 +804,7 @@ export class SnowballGame {
           if (dx * dx + dz * dz > R * R || pr.pos.y < f.pos.y || pr.pos.y > f.pos.y + f.height + 0.05) continue;
           this.splat(pr);
           const head = pr.pos.y > f.pos.y + f.height - 0.42;          // a snowball to the head: double the cold
-          if (this.isEnemy(pr.owner, f) && (!this.online || f === this.player)) this.applyCold(f, CFG.snowballCold * (head ? 2 : 1), pr.owner, 'snowball', head);
+          if (this.isEnemy(pr.owner, f) && !f.remote) this.applyCold(f, CFG.snowballCold * (head ? 2 : 1), pr.owner, 'snowball', head);
           break;
         }
         if (!pr.dead && (w.solidAt(pr.pos, 0.04) || pr.life <= 0)) this.splat(pr);

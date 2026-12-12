@@ -5,11 +5,15 @@
 //   client -> server  {t:'join', room, name, color}  {t:'track', track}  {t:'go'}  {t:'state', x, z, h, hd, st, sp}  {t:'finish', time}
 //   server -> client  {t:'welcome', id, host, players:[{id,name,color}], track}  {t:'joined', id, name, color}  {t:'left', id}
 //                     {t:'host', id}  {t:'track', track}  {t:'start', in}  {t:'state', id, ...}  {t:'finish', id, time}
+//                     {t:'start', in, seed, opts, order}  {t:'relay', id, d}
 // Everyone runs the same track (tracks are built from a seed), so only positions travel over the wire, 12 times a second.
+// Computer sledders online: the host's Ready carries {bots, difficulty, botHost}; the host's browser runs them and sends
+// all their positions in one relay message, d = {k:'bots', l:[[x, z, h, heading, state, speed, finish], ...]}.
 export class SledNet {
   constructor() {
     this.ws = null; this.id = null; this.hostId = null; this.players = new Map(); this.status = 'offline';
-    this.on = { change: () => {}, start: () => {}, state: () => {}, finish: () => {}, track: () => {}, error: () => {} };
+    this.on = { change: () => {}, start: () => {}, state: () => {}, finish: () => {}, track: () => {}, error: () => {}, relay: () => {}, left: () => {} };
+    this.lastBots = 0;
     this.lastSend = 0;
   }
   get isHost() { return this.id !== null && this.id === this.hostId; }
@@ -27,10 +31,11 @@ export class SledNet {
       if (m.t === 'welcome') { clearTimeout(timer); this.status = 'online'; this.id = m.id; this.hostId = m.host; this.players.clear(); for (const p of m.players) this.players.set(p.id, p); if (m.track) this.on.track(m.track); this.on.change(); }
       else if (m.t === 'joined') { this.players.set(m.id, { id: m.id, name: m.name, color: m.color, ready: false }); this.on.change(); }
       else if (m.t === 'ready') { const p = this.players.get(m.id); if (p) p.ready = !!m.v; this.on.change(); }
-      else if (m.t === 'left') { this.players.delete(m.id); this.on.change(); }
+      else if (m.t === 'left') { this.players.delete(m.id); this.on.left(m.id); this.on.change(); }
+      else if (m.t === 'relay') { if (m.id !== this.id) this.on.relay(m.id, m.d || {}); }
       else if (m.t === 'host') { this.hostId = m.id; this.on.change(); }
       else if (m.t === 'track') this.on.track(m.track);
-      else if (m.t === 'start') { for (const p of this.players.values()) p.ready = false; this.on.start(m.in); }
+      else if (m.t === 'start') { for (const p of this.players.values()) p.ready = false; this.on.start(m); }
       else if (m.t === 'state') { if (m.id !== this.id) this.on.state(m); }
       else if (m.t === 'finish') this.on.finish(m.id, m.time);
     };
@@ -51,5 +56,11 @@ export class SledNet {
     this.send({ t: 'state', x: r(s.x), z: r(s.z), h: r(s.h), hd: r(s.heading), st: s.state, sp: r(s.speed) });
   }
   finish(time) { this.send({ t: 'finish', time }); }
+  // host: the computer sledders' positions, at most 12 times a second
+  sendBots(list, now) {
+    if (now - this.lastBots < 83) return; this.lastBots = now;
+    const r = v => Math.round(v * 100) / 100;
+    this.send({ t: 'relay', d: { k: 'bots', l: list.map(b => [r(b.x), r(b.z), r(b.h), r(b.heading), b.state, r(b.speed), b.finish ?? null]) } });
+  }
   close() { if (this.ws) { try { this.ws.close(); } catch {} } this.ws = null; this.status = 'offline'; this.id = null; this.players.clear(); }
 }

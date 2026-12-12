@@ -1,9 +1,11 @@
-// Snowball Fight online (2-8 players, no computer players). Same server as the other games (js/shared/net.js).
-// Each player's own browser is in charge of that player: where they are, how cold they are, when they freeze. So:
+// Snowball Fight online (2-8 players, plus computer players if the host adds them). Same server as the other games (js/shared/net.js).
+// Each player's own browser is in charge of that player: where they are, how cold they are, when they freeze.
+// Computer players (bots, net ids 'b0', 'b1'...) are run by the host's browser, which is in charge of them the same way:
+// their messages come from the host with d.b = the bot's id, and all their positions travel together in one 'bs' message. So:
 //   - a throw is sent to everyone and flies on every screen; only the person it hits counts the hit, and tells the rest
 //   - an icicle bonk is worked out by the one swinging, who tells the one bonked
 //   - snow forts dug, forts knocked down and icicles taken are sent to everyone so the world stays the same
-// Relay messages (d.k): s = state (12 a second), throw, hit, out, bonk, dig, unwall, icicle.
+// Relay messages (d.k): s = state (12 a second), bs = the host's bots' states, throw, hit, out, bonk, dig, unwall, icicle.
 import * as THREE from 'three';
 import { nameTag } from '../shared/net.js';
 
@@ -13,11 +15,15 @@ export class SnowOnline {
   constructor(game, net) {
     this.g = game; this.net = net;
     this.byId = new Map();          // net id -> fighter
+    this.botOwner = null;           // net id of the player whose browser runs the bots (the host)
+    this.bots = [];                 // the bots this browser runs (host only)
+    this.lastSend = 0;
     this.saved = { relay: net.on.relay, left: net.on.left };
     net.on.relay = (id, d) => this.onRelay(id, d);
     net.on.left = id => this.onLeft(id);
   }
   netId(f) { for (const [id, x] of this.byId) if (x === f) return id; return -1; }
+  who(f) { return f && !f.isPlayer ? { b: this.netId(f) } : {}; }     // a bot's message says which bot it is
   add(id, f) {
     this.byId.set(id, f);
     if (f.remote) {
@@ -26,11 +32,28 @@ export class SnowOnline {
     }
   }
 
-  // every frame: tell the others where you are
+  // every frame: tell the others where you are (and where your bots are), at most 12 times a second
   tick(now) {
-    const p = this.g.player;
-    this.net.relayThrottled({ k: 's', x: r2(p.pos.x), y: r2(p.pos.y), z: r2(p.pos.z), yaw: r2(p.yaw), pitch: r2(p.pitch),
-      cr: p.crouch ? 1 : 0, sl: p.slot, sn: p.snow, ic: p.icicle, a: p.action === 'gather' || p.action === 'chip' ? 1 : 0, out: p.out ? 1 : 0, cold: p.cold }, now);
+    if (now - this.lastSend < 83) return; this.lastSend = now;
+    this.net.relay(this.stateOf(this.g.player));
+    if (this.bots.length) this.net.relay({ k: 'bs', l: this.bots.map(f => ({ ...this.stateOf(f), b: this.netId(f) })) });
+  }
+  stateOf(p) {
+    return { k: 's', x: r2(p.pos.x), y: r2(p.pos.y), z: r2(p.pos.z), yaw: r2(p.yaw), pitch: r2(p.pitch),
+      cr: p.crouch ? 1 : 0, sl: p.slot, sn: p.snow, ic: p.icicle, a: p.action === 'gather' || p.action === 'chip' ? 1 : 0, out: p.out ? 1 : 0, cold: p.cold };
+  }
+  // a remote fighter's state: a player's own 's' message, or one bot's entry in the host's 'bs'
+  applyState(f, d) {
+    const n = f.net;
+    n.to.set(d.x, d.y, d.z); n.yaw = d.yaw; n.pitch = d.pitch;
+    if (!n.seen) { n.seen = true; f.pos.copy(n.to); f.yaw = d.yaw; }
+    f.crouch = !!d.cr; f.snow = d.sn; f.icicle = d.ic; if (f.slot !== d.sl) f.slot = d.sl;
+    if (d.a && !f.action) { f.action = 'gather'; f.actionT = 0; f.actionDur = 0.55; }
+    if (!f.out) f.cold = d.cold;
+    if (f.out && !d.out && !f.eliminated) {           // they've come back in
+      f.out = false; f.cold = 0; f.fallT = 0; f.pos.copy(n.to);
+      if (f.model) { f.model.root.visible = true; f.model.root.rotation.x = 0; }
+    }
   }
 
   // a remote player each frame: glide toward the last place heard, play the animations
@@ -54,22 +77,13 @@ export class SnowOnline {
   }
 
   onRelay(id, d) {
-    const g = this.g, f = this.byId.get(id);
-    if (!f) return;
+    const g = this.g;
+    if ((d.b != null || d.k === 'bs') && id !== this.botOwner) return;     // only the host speaks for the bots
+    if (d.k === 'bs') { if (Array.isArray(d.l)) for (const e of d.l) { const f = this.byId.get(e.b); if (f && f.remote) this.applyState(f, e); } return; }
+    const f = this.byId.get(d.b != null ? d.b : id);                        // who did it: the sender, or one of the host's bots
+    if (!f || !f.remote) return;
     switch (d.k) {
-      case 's': {
-        const n = f.net;
-        n.to.set(d.x, d.y, d.z); n.yaw = d.yaw; n.pitch = d.pitch;
-        if (!n.seen) { n.seen = true; f.pos.copy(n.to); f.yaw = d.yaw; }
-        f.crouch = !!d.cr; f.snow = d.sn; f.icicle = d.ic; if (f.slot !== d.sl) f.slot = d.sl;
-        if (d.a && !f.action) { f.action = 'gather'; f.actionT = 0; f.actionDur = 0.55; }
-        if (!f.out) f.cold = d.cold;
-        if (f.out && !d.out && !f.eliminated) {           // they've come back in
-          f.out = false; f.cold = 0; f.fallT = 0; f.pos.copy(n.to);
-          if (f.model) { f.model.root.visible = true; f.model.root.rotation.x = 0; }
-        }
-        break;
-      }
+      case 's': this.applyState(f, d); break;
       case 'throw': {
         f.snow = Math.max(0, f.snow - 1); f.throwAnim = 1;
         const mesh = new THREE.Mesh(g.ballGeo, g.mats.snow); mesh.castShadow = true;
@@ -95,12 +109,12 @@ export class SnowOnline {
       }
       case 'bonk': {                                      // f swung an icicle at d.t
         f.swingT = 0.4; f.icicle = 0; g.sound('swing', f);
-        if (d.t === this.net.id && !g.player.out) {
-          const p = g.player;
-          g.particles.burst(new THREE.Vector3(p.pos.x, p.pos.y + 1.2, p.pos.z), 26, 4, 3);
-          g.sound('shatter', p);
-          g.applyCold(p, d.cold, f, 'icicle');
-        } else { const t = this.byId.get(d.t); if (t) { g.particles.burst(new THREE.Vector3(t.pos.x, t.pos.y + 1.2, t.pos.z), 26, 4, 3); g.sound('shatter', t); } }
+        const t = this.byId.get(d.t);
+        if (!t) break;
+        if (!t.remote && t.out) break;                   // already frozen here
+        g.particles.burst(new THREE.Vector3(t.pos.x, t.pos.y + 1.2, t.pos.z), 26, 4, 3);
+        g.sound('shatter', t);
+        if (!t.remote) g.applyCold(t, d.cold, f, 'icicle');   // you, or one of your bots: this screen counts it
         break;
       }
       case 'swing': f.swingT = 0.4; g.sound('swing', f); break;
@@ -123,23 +137,31 @@ export class SnowOnline {
   }
 
   onLeft(id) {
-    const f = this.byId.get(id), g = this.g;
-    if (!f || f.eliminated) return;
-    f.out = true; f.eliminated = true; f.lives = 0; f.place = g.fighters.filter(x => !x.eliminated).length + 1;
-    if (f.model) f.model.root.visible = false;
-    g.toast(`${f.name} left the game`, '', 1.6);
+    const g = this.g, gone = [this.byId.get(id)];
+    // the host left: nobody is running the bots any more, so they leave too
+    if (id === this.botOwner) for (const [bid, f] of this.byId) if (typeof bid === 'string' && f.remote) gone.push(f);
+    let any = false;
+    for (const f of gone) {
+      if (!f || f.eliminated) continue;
+      f.out = true; f.eliminated = true; f.lives = 0; f.place = g.fighters.filter(x => !x.eliminated).length + 1;
+      if (f.model) f.model.root.visible = false;
+      any = true;
+    }
+    if (!any) return;
+    const f = gone[0];
+    g.toast(f ? `${f.name} left the game` : 'The host left the game', gone.length > 1 ? 'The computer players went with them' : '', 1.6);
     g.checkEnd();
   }
 
-  // ---------- things the local player does ----------
-  sendThrow(pr) { this.net.relay({ k: 'throw', p: [r2(pr.pos.x), r2(pr.pos.y), r2(pr.pos.z)], v: [r2(pr.vel.x), r2(pr.vel.y), r2(pr.vel.z)] }); }
-  sendHit(by, kind, head) { this.net.relay({ k: 'hit', by: this.netId(by), kind, head: head ? 1 : 0, cold: this.g.player.cold }); }
-  sendOut(by, kind) { this.net.relay({ k: 'out', by: this.netId(by), kind, lives: this.g.player.lives }); }
-  sendBonk(t, cold) { this.net.relay({ k: 'bonk', t: this.netId(t), cold }); }
-  sendSwing() { this.net.relay({ k: 'swing' }); }
-  sendDig(plan, dur) { this.net.relay({ k: 'dig', x: plan.x, z: plan.z, dir: plan.dir, dur }); }
-  sendUnwall(w) { this.net.relay({ k: 'unwall', x: w.mesh.position.x, z: w.mesh.position.z }); }
-  sendIcicle(c) { this.net.relay({ k: 'icicle', i: this.g.world.icicles.indexOf(c) }); }
+  // ---------- things the local player (or, on the host, a bot) does: f = who did it ----------
+  sendThrow(pr, f) { this.net.relay({ k: 'throw', p: [r2(pr.pos.x), r2(pr.pos.y), r2(pr.pos.z)], v: [r2(pr.vel.x), r2(pr.vel.y), r2(pr.vel.z)], ...this.who(f) }); }
+  sendHit(by, kind, head, t) { this.net.relay({ k: 'hit', by: this.netId(by), kind, head: head ? 1 : 0, cold: t.cold, ...this.who(t) }); }
+  sendOut(by, kind, t) { this.net.relay({ k: 'out', by: this.netId(by), kind, lives: t.lives, ...this.who(t) }); }
+  sendBonk(t, cold, f) { this.net.relay({ k: 'bonk', t: this.netId(t), cold, ...this.who(f) }); }
+  sendSwing(f) { this.net.relay({ k: 'swing', ...this.who(f) }); }
+  sendDig(plan, dur, f) { this.net.relay({ k: 'dig', x: plan.x, z: plan.z, dir: plan.dir, dur, ...this.who(f) }); }
+  sendUnwall(w, f) { this.net.relay({ k: 'unwall', x: w.mesh.position.x, z: w.mesh.position.z, ...this.who(f) }); }
+  sendIcicle(c, f) { this.net.relay({ k: 'icicle', i: this.g.world.icicles.indexOf(c), ...this.who(f) }); }
 
   dispose() { Object.assign(this.net.on, this.saved); }
 }

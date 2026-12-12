@@ -142,15 +142,16 @@ function readyLabel(net) {
   return n < 2 ? 'Ready' : `Ready (${r}/${n} ready)`;
 }
 const playerList = net => `In the room (${net.players.size}): ` + [...net.players.values()].map(p => p.name + (p.ready ? ' ✓' : '') + (p.id === net.hostId ? ' (host)' : '')).join(', ');
-// ---------- Snowball Fight online (friends, no computer players) ----------
+// ---------- Snowball Fight online (friends, plus computer players run by the host's browser) ----------
 if (!settings.vs) settings.vs = 'cpu';
+if (settings.onlineBots == null) settings.onlineBots = 0;
 if (!settings.server) settings.server = DEFAULT_SERVER;
 if (!settings.room) settings.room = 'christmas';
 const sbNet = new RoomNet('snowball');
 // online team choice: everyone tells the room which team they picked; the host sorts out the teams when it starts
 const sbPrefs = new Map(); let sbSent = '';
 sbNet.on.relay = (id, d) => { if (d.k === 'team' && (d.t === 'A' || d.t === 'B')) { sbPrefs.set(id, d.t); if (!$('sb-lobby').classList.contains('hidden')) renderLobby(); } };
-const sbOpts = () => ({ map: settings.map, mode: settings.mode, maxCold: settings.maxCold, lives: settings.lives, teams: pickTeams() });
+const sbOpts = () => ({ map: settings.map, mode: settings.mode, maxCold: settings.maxCold, lives: settings.lives, teams: pickTeams(), bots: settings.onlineBots, difficulty: settings.difficulty, botHost: sbNet.id });
 function pickTeams() {
   const ids = [...sbNet.players.keys()].sort((a, b) => a - b), t = {};
   for (const id of ids) { const pref = id === sbNet.id ? settings.myTeam : sbPrefs.get(id); if (pref) t[id] = pref; }
@@ -185,7 +186,9 @@ sbNet.on.error = msg => { $('sb-net-status').textContent = msg; };
 sbNet.on.start = m => launchOnline(m);
 function launchOnline(m) {
   const o = m.opts || {};
-  startGame(() => new SnowballGame({ ...settings, map: MAPS[o.map] ? o.map : settings.map, mode: o.mode === 'teams' ? 'teams' : 'ffa', maxCold: +o.maxCold || settings.maxCold, lives: +o.lives || settings.lives, online: { net: sbNet, order: m.order || [], teams: o.teams || null } }, () => {}), 0.1);
+  startGame(() => new SnowballGame({ ...settings, map: MAPS[o.map] ? o.map : settings.map, mode: o.mode === 'teams' ? 'teams' : 'ffa', maxCold: +o.maxCold || settings.maxCold, lives: +o.lives || settings.lives,
+    difficulty: ['easy', 'normal', 'hard'].includes(o.difficulty) ? o.difficulty : settings.difficulty,
+    online: { net: sbNet, order: m.order || [], teams: o.teams || null, bots: +o.bots || 0, botHost: o.botHost ?? null, seed: m.seed } }, () => {}), 0.1);
 }
 
 // Start a game: on a phone / tablet there's no mouse lock, the touch controls take over (shared/touch.js).
@@ -212,7 +215,7 @@ function onLink(kind) {
 }
 
 // ---------- Sled Race lobby ----------
-const sled = { track: 'bunny', mode: 'race', bots: 3, difficulty: 'normal', server: '', room: 'christmas', name: 'Sledder', ...JSON.parse(localStorage.getItem('sled_settings') || '{}') };
+const sled = { track: 'bunny', mode: 'race', bots: 3, onlineBots: 0, difficulty: 'normal', server: '', room: 'christmas', name: 'Sledder', ...JSON.parse(localStorage.getItem('sled_settings') || '{}') };
 if (!sled.server) sled.server = 'wss://lukespc.tail361810.ts.net/sled';   // home-PC relay via Tailscale Funnel (on while that PC is on)
 const saveSled = () => localStorage.setItem('sled_settings', JSON.stringify(sled));
 const net = new SledNet();
@@ -236,7 +239,7 @@ function renderSledLobby() {
     b.classList.toggle('sel', b.dataset.v === sled[key]);
     b.onclick = () => { sled[key] = b.dataset.v; saveSled(); Sfx.play('click'); renderSledLobby(); };
   });
-  seg('sl-mode-pick', 'mode'); seg('sl-diff-pick', 'difficulty');
+  seg('sl-mode-pick', 'mode'); seg('sl-diff-pick', 'difficulty'); seg('sl-odiff-pick', 'difficulty');
   $('sl-race-opts').classList.toggle('hidden', sled.mode !== 'race');
   $('sl-online-opts').classList.toggle('hidden', sled.mode !== 'online');
   $('sl-mode-note').textContent = sled.mode === 'race' ? 'Race computer sledders down the hill.'
@@ -252,6 +255,7 @@ function renderSledLobby() {
   $('sl-server').value = sled.server; $('sl-room').value = sled.room; $('sl-name').value = sled.name;
   $('sl-net-status').textContent = { offline: 'Not connected', connecting: 'Connecting...', online: net.isHost ? 'Connected (you are the host: you pick the track). Press Ready: the race starts when everyone is ready.' : 'Connected (the host picks the track). Press Ready: the race starts when everyone is ready.', error: 'Could not connect' }[net.status];
   $('sl-players').textContent = net.status === 'online' ? playerList(net) : '';
+  if (net.status === 'online') net.syncOpts(sledOpts());
   $('sl-start').disabled = sled.mode === 'online' && net.status !== 'online';
   $('sl-start').textContent = sled.mode === 'online' ? (net.status === 'online' ? readyLabel(net) : 'Connect first') : 'Start race';
   sledCardBest();
@@ -264,15 +268,19 @@ $('sl-connect').onclick = () => {
 net.on.change = () => { if (!$('sl-lobby').classList.contains('hidden')) renderSledLobby(); };
 net.on.error = msg => { $('sl-net-status').textContent = msg; };
 net.on.track = id => { if (TRACKS.some(t => t.id === id)) { sled.track = id; if (!$('sl-lobby').classList.contains('hidden')) renderSledLobby(); } };
-net.on.start = () => launchSled('online');
+// the host's computer sledders + their skill ride along with its Ready (its browser runs them)
+function sledOpts() { return { bots: sled.onlineBots, difficulty: sled.difficulty, botHost: net.id }; }
+net.on.start = m => launchSled('online', (m && m.opts) || {});
 $('sl-back').onclick = () => { Sfx.play('click'); show('hub'); };
-$('sl-start').onclick = () => { Sfx.play('click'); if (sled.mode === 'online') { if (net.status === 'online') net.ready(!net.meReady); } else launchSled(); };
-function launchSled(mode = sled.mode) {
+$('sl-start').onclick = () => { Sfx.play('click'); if (sled.mode === 'online') { if (net.status === 'online') net.ready(!net.meReady, net.isHost ? sledOpts() : null); } else launchSled(); };
+// online: o = the host's options from the start message (none when you just go again on your own: no computer sledders then)
+function launchSled(mode = sled.mode, o = {}) {
   if (game) { game.dispose(); game = null; }
   show('game');
   Music.setVolume(0.14);
   document.body.classList.toggle('touch-on', isTouch());
-  game = new SledGame({ track: sled.track, mode, bots: sled.bots, difficulty: sled.difficulty, pixelLines: settings.pixelLines, net: mode === 'online' ? net : null, onAgain: () => launchSled(mode) });
+  const diff = mode === 'online' && ['easy', 'normal', 'hard'].includes(o.difficulty) ? o.difficulty : sled.difficulty;
+  game = new SledGame({ track: sled.track, mode, bots: sled.bots, onlineBots: +o.bots || 0, botHost: o.botHost ?? null, difficulty: diff, pixelLines: settings.pixelLines, net: mode === 'online' ? net : null, onAgain: () => launchSled(mode) });
   window.__game = game;
   game.setPaused(false);
 }

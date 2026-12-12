@@ -132,15 +132,19 @@ export class SledGame {
     }
     wind.visible = false;
     this.racers.push(this.player);
-    if (mode === 'race') {
-      const n = clamp(this.opts.bots ?? 3, 1, 5);
-      for (let i = 0; i < n; i++) {
-        const side = i % 2 ? 1 : -1, lane = side * (2.6 + Math.floor(i / 2) * 2.6);
-        const skill = { easy: 0.55, normal: 0.75, hard: 0.92 }[this.opts.difficulty || 'normal'] + (Math.random() - 0.5) * 0.12;
-        this.racers.push(this.racer({ x: lane, color: COLORS[(i + 1) % COLORS.length], name: NAMES[i], bot: { skill, lane, target: lane, jitter: 0, think: 0 } }));
-      }
-      this.player.x = 0;
+    // computer sledders: in 'race' mode, and online when the host asked for some. Online, the host's browser runs them
+    // and sends their positions (SledNet.sendBots); on everyone else's screen they're remote sledders.
+    const online = mode === 'online' && this.opts.net;
+    const nBots = mode === 'race' ? clamp(this.opts.bots ?? 3, 1, 5) : online ? clamp(this.opts.onlineBots | 0, 0, 5) : 0;
+    this.runBots = !online || this.opts.botHost === this.opts.net.id;
+    this.bots = [];
+    for (let i = 0; i < nBots; i++) {
+      const side = i % 2 ? 1 : -1, lane = side * (2.6 + Math.floor(i / 2) * 2.6);
+      const skill = { easy: 0.55, normal: 0.75, hard: 0.92 }[this.opts.difficulty || 'normal'] + (Math.random() - 0.5) * 0.12;
+      const b = this.racer({ x: lane, color: COLORS[(i + 1) % COLORS.length], name: NAMES[i], ...(this.runBots ? { bot: { skill, lane, target: lane, jitter: 0, think: 0 } } : { remote: true }) });
+      this.racers.push(b); this.bots.push(b);
     }
+    if (mode === 'race') this.player.x = 0;
     if (mode === 'ghost') {
       this.ghostData = loadGhost(this.T.id);
       if (this.ghostData) { this.ghost = this.racer({ x: 0, color: '#bfe0ff', name: 'Your best', ghost: true }); this.ghost.model.root.visible = true; }
@@ -155,6 +159,22 @@ export class SledGame {
         R.tx = m.x; R.tz = m.z; R.th = m.h; R.theading = m.hd; R.state = m.st === 'done' ? 'done' : m.st; R.speed = m.sp;
       };
       net.on.finish = (id, time) => { const R = this.remotes.get(id); if (R) { R.finish = time; R.state = 'done'; } };
+      // the host's computer sledders
+      net.on.relay = (id, d) => {
+        if (d.k !== 'bots' || id !== this.opts.botHost || this.runBots || !Array.isArray(d.l)) return;
+        d.l.forEach((e, i) => {
+          const R = this.bots[i]; if (!R || !Array.isArray(e)) return;
+          R.tx = +e[0]; R.tz = +e[1]; R.th = +e[2]; R.theading = +e[3]; R.state = String(e[4]); R.speed = +e[5];
+          if (e[6] != null && R.finish == null) { R.finish = +e[6]; R.state = 'done'; }
+        });
+      };
+      // the host left mid-race: nobody runs the computer sledders any more, so they're taken off the hill
+      net.on.left = id => {
+        if (id !== this.opts.botHost || this.runBots || !this.bots.length) return;
+        for (const b of this.bots) { this.scene.remove(b.model.root); if (b.off) this.scene.remove(b.off.P.root); }
+        this.racers = this.racers.filter(r => !this.bots.includes(r)); this.bots = [];
+        this.msg('The host left', 'The computer sledders went with them');
+      };
     }
   }
 
@@ -462,7 +482,10 @@ export class SledGame {
       const G = this.ghost; G.x = a[1] + (b[1] - a[1]) * k; G.z = a[2] + (b[2] - a[2]) * k; G.h = a[3] + (b[3] - a[3]) * k; G.heading = a[4] + (b[4] - a[4]) * k;
       G.done = t > this.ghostData.t;
     }
-    if (this.opts.net && this.opts.mode === 'online') this.opts.net.sendState(p.finish ? { ...p, state: 'done' } : p, performance.now());
+    if (this.opts.net && this.opts.mode === 'online') {
+      this.opts.net.sendState(p.finish ? { ...p, state: 'done' } : p, performance.now());
+      if (this.runBots && this.bots.length) this.opts.net.sendBots(this.bots, performance.now());
+    }
     // the race is over for you: show the results a moment after you cross the line
     this.updateOff(dt);
     if (p.finish && this.state !== 'done' && ((p.off && p.off.waveSince !== undefined && this.time - p.off.waveSince > 0.7) || this.time - this.finishShownAt > 14)) { this.state = 'done'; this.showResults(); }
@@ -575,7 +598,7 @@ export class SledGame {
     document.removeEventListener('keydown', this.onKeyDown); document.removeEventListener('keyup', this.onKeyUp);
     removeEventListener('resize', this.onResize);
     if (this.touchUi) this.touchUi.remove();
-    if (this.opts.net) { this.opts.net.on.state = () => {}; this.opts.net.on.finish = () => {}; }
+    if (this.opts.net) { this.opts.net.on.state = () => {}; this.opts.net.on.finish = () => {}; this.opts.net.on.relay = () => {}; this.opts.net.on.left = () => {}; }
     this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
     this.renderer.dispose(); this.canvas.remove();
     for (const id of ['sl-hud', 'sl-pause', 'sl-results']) this.$(id).classList.add('hidden');
