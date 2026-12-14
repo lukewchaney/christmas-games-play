@@ -153,17 +153,23 @@ export class SledGame {
     this.remotes = new Map();
     if (mode === 'online' && this.opts.net) {
       const net = this.opts.net;
+      // A new race can get a last 'done' message or two from another player's previous race, sent just before their
+      // screen switched over. Believing it made their rider step off at the start line and walk down while the empty
+      // sled raced on. So 'done' (and finish) only count once that racer has been seen racing in this race (R.live).
       net.on.state = m => {
         let R = this.remotes.get(m.id);
+        if (m.st === 'done' && !(R && R.live)) return;
         if (!R) { const p = net.players.get(m.id) || { name: 'Player', color: '#2f6fd0' }; R = this.racer({ x: m.x, color: p.color, name: p.name, remote: true }); this.remotes.set(m.id, R); this.racers.push(R); }
+        if (m.st !== 'done') R.live = true;
         R.tx = m.x; R.tz = m.z; R.th = m.h; R.theading = m.hd; R.state = m.st === 'done' ? 'done' : m.st; R.speed = m.sp;
       };
-      net.on.finish = (id, time) => { const R = this.remotes.get(id); if (R) { R.finish = time; R.state = 'done'; } };
+      net.on.finish = (id, time) => { const R = this.remotes.get(id); if (R && R.live) { R.finish = time; R.state = 'done'; } };
       // the host's computer sledders
       net.on.relay = (id, d) => {
         if (d.k !== 'bots' || id !== this.opts.botHost || this.runBots || !Array.isArray(d.l)) return;
         d.l.forEach((e, i) => {
           const R = this.bots[i]; if (!R || !Array.isArray(e)) return;
+          if (String(e[4]) !== 'done') R.live = true; else if (!R.live) return;   // same stale-'done' guard as above
           R.tx = +e[0]; R.tz = +e[1]; R.th = +e[2]; R.theading = +e[3]; R.state = String(e[4]); R.speed = +e[5];
           if (e[6] != null && R.finish == null) { R.finish = +e[6]; R.state = 'done'; }
         });
