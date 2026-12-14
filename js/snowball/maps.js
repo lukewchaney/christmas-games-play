@@ -693,21 +693,34 @@ function buildFort(w) {
   };
   const roundSquare = (p, q) => {
     const ra = ringOf(p.x, p.z);
-    if (ra === 3 || ringOf(q.x, q.z) !== ra) return q;                // (going through a gate: straight on)
+    // Going in through a gate: straight on. Going OUT (to a gate in the wall round this ring) still goes round this
+    // ring's obstacle: aiming straight at the outer gate from the keep door used to walk back into the keep, and out, and in.
+    if (ra === 3 || ringOf(q.x, q.z) > ra) return q;
     const { KB, C } = squares[ra];
     if (!crosses(p, q, KB)) return q;
-    if (Math.abs(p.x) < KB && Math.abs(p.z) < KB) {                  // close to the obstacle: test from just off that side
-      p = Math.abs(p.x) > Math.abs(p.z) ? { x: Math.sign(p.x) * (KB + 0.01), z: p.z } : { x: p.x, z: Math.sign(p.z) * (KB + 0.01) };
-      if (!crosses(p, q, KB)) return q;
-    }
+    // Close to the obstacle (inside its square, which is a bit bigger than the walls): plan from / to just off that side
+    // of it. Both ends, or an NPC by the wall and a goal by the same wall kept hopping between "corner" and "goal".
+    const offSide = a => Math.abs(a.x) > Math.abs(a.z) ? { x: Math.sign(a.x) * (KB + 0.01), z: a.z } : { x: a.x, z: Math.sign(a.z) * (KB + 0.01) };
+    const inSq = a => Math.abs(a.x) < KB && Math.abs(a.z) < KB, q0 = q;
+    if (inSq(p)) p = offSide(p);
+    if (inSq(q)) q = offSide(q);
+    if (!crosses(p, q, KB)) return q0;
+    // Via one corner, or two neighbouring corners when the goal is still hidden from the first (diagonally across).
+    // Once at a corner, head for whatever comes after it: picking only the nearest corner used to send an NPC that had
+    // reached a corner, with the goal still behind the square, back to that same corner, so it ran back and forth on the spot.
+    const cs = [[-C, -C], [C, -C], [-C, C], [C, C]].map(([x, z]) => ({ x, z })), hyp = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
     let best = null, bd = Infinity;
-    for (const [cx, cz] of [[-C, -C], [C, -C], [-C, C], [C, C]]) {
-      const c = { x: cx, z: cz };
+    for (const c of cs) {
       if (crosses(p, c, KB)) continue;
-      const d = Math.hypot(cx - p.x, cz - p.z) + Math.hypot(q.x - cx, q.z - cz);
-      if (d < bd) { bd = d; best = c; }
+      const pc = hyp(p, c);
+      const legs = !crosses(c, q, KB) ? [{ next: q, d: hyp(c, q) }]
+        : cs.filter(c2 => (c2.x === c.x) !== (c2.z === c.z) && !crosses(c2, q, KB)).map(c2 => ({ next: c2, d: 2 * C + hyp(c2, q) }));
+      for (const l of legs) {
+        if (pc + l.d < bd) { bd = pc + l.d; best = pc < 0.8 ? l.next : c; }
+      }
     }
-    return best ? { x: best.x, z: best.z, via: true } : q;
+    if (!best || best === q) return q0;
+    return { x: best.x, z: best.z, via: true };
   };
   const groundNav = (p, goal) => { const q = ringNav(p, goal); return roundSquare(p, q); };
   const ringNav = (p, goal) => {
@@ -940,15 +953,45 @@ function buildRink(w) {
   const gates = [{ x: 0, z: -RZ, nx: 0, nz: -1 }, { x: 0, z: RZ, nx: 0, nz: 1 }, { x: -RX, z: 0, nx: -1, nz: 0 }, { x: RX, z: 0, nx: 1, nz: 0 }];
   const inRink = p => Math.abs(p.x) < RX && Math.abs(p.z) < RZ;
   w.rinkInside = (x, z, m = 3) => ({ x: Math.max(-RX + m, Math.min(RX - m, x)), z: Math.max(-RZ + m, Math.min(RZ - m, z)) });
+  // Off the ice, the rink (boards) is in the way: go round it by its corners, by two when the goal is diagonally across.
+  // Without this, an NPC that had just come out through a gate and wanted the far side walked straight back in, and out.
+  const BX = RX + 0.6, BZ = RZ + 0.6, CX = RX + 2.6, CZ = RZ + 2.6;
+  const crossesRink = (p, q) => {
+    let t0 = 0, t1 = 1;
+    for (const [o, d, K] of [[p.x, q.x - p.x, BX], [p.z, q.z - p.z, BZ]]) {
+      if (Math.abs(d) < 1e-9) { if (Math.abs(o) >= K) return false; continue; }
+      let ta = (-K - o) / d, tb = (K - o) / d; if (ta > tb) [ta, tb] = [tb, ta];
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb); if (t0 >= t1) return false;
+    }
+    return true;
+  };
+  const offRink = a => (Math.abs(a.x) < BX && Math.abs(a.z) < BZ) ? (Math.abs(a.x) - RX > Math.abs(a.z) - RZ ? { x: Math.sign(a.x) * (BX + 0.01), z: a.z } : { x: a.x, z: Math.sign(a.z) * (BZ + 0.01) }) : a;
+  const roundRink = (p0, q0) => {
+    const p = offRink(p0), q = offRink(q0);
+    if (!crossesRink(p, q)) return q0;
+    const cs = [[-CX, -CZ], [CX, -CZ], [-CX, CZ], [CX, CZ]].map(([x, z]) => ({ x, z })), hyp = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+    let best = null, bd = Infinity;
+    for (const c of cs) {
+      if (crossesRink(p, c)) continue;
+      const pc = hyp(p, c);
+      const legs = !crossesRink(c, q) ? [{ next: q, d: hyp(c, q) }] : cs.filter(c2 => (c2.x === c.x) !== (c2.z === c.z) && !crossesRink(c2, q)).map(c2 => ({ next: c2, d: hyp(c, c2) + hyp(c2, q) }));
+      for (const l of legs) if (pc + l.d < bd) { bd = pc + l.d; best = pc < 0.8 ? l.next : c; }
+    }
+    if (!best || best === q) return q0;
+    return { x: best.x, z: best.z, via: true };
+  };
   w.nav = (p, goal) => {
     const a = inRink(p), b = inRink(goal);
-    if (a === b) return goal;
+    if (a && b) return goal;
+    if (!a && !b) return roundRink(p, goal);
     let best = null, bd = Infinity;
     for (const g of gates) { const d = Math.hypot(g.x - p.x, g.z - p.z) + Math.hypot(g.x - goal.x, g.z - goal.z); if (d < bd) { bd = d; best = g; } }
     const s = a ? -1 : 1;                                   // -1: we're on the ice, going out
     const along = (p.x - best.x) * best.nx + (p.z - best.z) * best.nz, lat = best.nx ? Math.abs(p.z - best.z) : Math.abs(p.x - best.x);
     if (lat < 1.5 && along * s > -0.5 && along * s < 2.6) return { x: best.x - best.nx * 2.5 * s, z: best.z - best.nz * 2.5 * s, via: true };   // in the gate: through it
-    return { x: best.x + best.nx * 1.8 * s, z: best.z + best.nz * 1.8 * s, via: true };                                                          // to the gate mouth on our side
+    const mouth = { x: best.x + best.nx * 1.8 * s, z: best.z + best.nz * 1.8 * s, via: true };                                                  // to the gate mouth on our side
+    if (a) return mouth;
+    const r = roundRink(p, mouth); return r === mouth ? mouth : r;                                                                               // (outside: round the rink to it)
   };
   spawnsLine(w.spawns.A, -40, 0, 0, 2.6, 8, faceTo(-40, 0));
   spawnsLine(w.spawns.B, 40, 0, 0, 2.6, 8, faceTo(40, 0));
