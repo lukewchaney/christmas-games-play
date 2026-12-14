@@ -64,16 +64,17 @@ export function rng(seed) {
 }
 
 // A name tag floating over a remote player's head.
-export function nameTag(THREE, text, color) {
+// colorText: the name itself in the colour (no colour square). depthTest: hidden behind walls (default: seen through them).
+export function nameTag(THREE, text, color, { colorText = false, depthTest = false } = {}) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 64;
   const g = c.getContext('2d');
   g.font = 'bold 30px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   const w = Math.min(248, g.measureText(text).width + 28);
   g.fillStyle = 'rgba(20,24,40,0.7)'; g.beginPath(); g.roundRect((256 - w) / 2, 8, w, 48, 14); g.fill();
-  g.fillStyle = color; g.fillRect((256 - w) / 2 + 10, 28, 8, 8);
-  g.fillStyle = '#fff'; g.fillText(text, 128 + 6, 33);
+  if (colorText) { g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,0.85)'; g.strokeText(text, 128, 33); g.fillStyle = color; g.fillText(text, 128, 33); }
+  else { g.fillStyle = color; g.fillRect((256 - w) / 2 + 10, 28, 8, 8); g.fillStyle = '#fff'; g.fillText(text, 128 + 6, 33); }
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest, depthWrite: false, transparent: true }));
   s.scale.set(1.6, 0.4, 1); s.renderOrder = 10;
   return s;
 }

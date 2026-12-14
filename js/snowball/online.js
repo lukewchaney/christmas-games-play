@@ -33,7 +33,7 @@ export class SnowOnline {
   }
   retag(f) {
     if (f.tag) f.model.root.remove(f.tag);
-    f.tag = nameTag(THREE, f.name, f.color); f.tag.position.y = 2.25; f.model.root.add(f.tag);
+    f.tag = nameTag(THREE, f.name, f.color, { colorText: true, depthTest: true }); f.tag.position.y = 2.25; f.model.root.add(f.tag);
   }
 
   // every frame: tell the others where you are (and where your bots are), at most 12 times a second
