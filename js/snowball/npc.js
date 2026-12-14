@@ -1,6 +1,7 @@
 // NPC brains for Snowball Fight. Simple modes: hunt, attack, gather, icicle, melee, dig, hide.
 import * as THREE from 'three';
 import { CFG } from './game.js';
+import { Follower, avoid } from '../shared/nav/agent.js';
 
 const DIFF = {
   easy:   { perch: 0.03, react: 0.9, cd: [2.0, 3.2], err: 0.09, lead: 0,   range: 20, turn: 3.5, icicle: 0.15, dig: 0.1,  strafe: 0.5 },
@@ -34,8 +35,18 @@ export function npcOnHit(game, f, by) {
   if (game.isEnemy(f, by) && (!ai.target || !ai.visible)) { ai.target = by; ai.react = ai.D.react * 0.5; }
 }
 
+// Where to walk next on the way to goal: the next corner of the planned way on the walk map (shared/nav). Returns
+// {x, z, via}; via = a corner on the way, keep walking; none = no way there. (Straight at the goal until the walk map
+// is ready, in the first moment of the countdown.)
+function route(game, f, goal) {
+  if (!game.nav) return goal;
+  if (!f.ai.fol) f.ai.fol = new Follower();
+  return f.ai.fol.next(game.nav, f.pos, goal, game.time);
+}
+
 function think(game, f) {
   const ai = f.ai, D = ai.D;
+  if (ai.testGoal) { ai.mode = 'goto'; return; }                    // test harness: just walk there
   if (ai.reset) { ai.reset = false; ai.target = null; ai.mode = 'hunt'; ai.lastSeen = null; }
   let best = null, bestScore = Infinity, bestVis = false, bestD = 99;
   for (const e of game.fighters) {
@@ -77,6 +88,23 @@ function think(game, f) {
   if (ai.mode !== prev) ai.fails = 0;
 }
 
+// Where to stand to reach an icicle: a free spot just off it on the open side (an icicle on the outside of a wall is
+// reached from outside: the nearest floor to it is often the wrong side of the wall). Worked out once per icicle.
+function standSpot(game, ic) {
+  if (ic.stand) return ic.stand;
+  const w = game.world, R = CFG.radius, eye = new THREE.Vector3(), tip = ic.pos;
+  let best = null, bd = Infinity;
+  for (const r of [0.6, 0.85]) for (let k = 0; k < 12; k++) {
+    const a = k / 12 * Math.PI * 2, x = tip.x + Math.cos(a) * r, z = tip.z + Math.sin(a) * r, y = w.floorAt(x, z, R, tip.y - 0.3);
+    if (w.solidAt({ x, y: y + 0.6, z }, R) || w.solidAt({ x, y: y + 1.5, z }, R)) continue;
+    eye.set(x, y + 1.5, z);
+    if (w.blocked(eye, tip)) continue;
+    const dy = Math.abs(tip.y - (y + 1.6));
+    if (r + dy < bd) { bd = r + dy; best = { x, y, z }; }
+  }
+  return (ic.stand = best || { x: tip.x, z: tip.z });
+}
+
 function nearestIcicle(game, f, maxD) {
   let best = null, bd = maxD;
   for (const c of game.world.icicles) {
@@ -112,7 +140,7 @@ export function updateNpc(game, f, dt) {
   const ai = f.ai, D = ai.D;
   if (ai.perch && (ai.perchT -= dt) <= 0) ai.perch = null;
   const perched = ai.perch && Math.hypot(ai.perch.x - f.pos.x, ai.perch.z - f.pos.z) < 1.5 && Math.abs(ai.perch.y - f.pos.y) < 0.8;
-  const high = game.world.navLevel && game.world.navLevel(f.pos) !== 'ground';   // on a wall-walk / in the keep: don't walk off
+  const high = f.pos.y > game.world.groundY(f.pos.x, f.pos.z) + 1;   // on a wall-walk / in the keep: don't walk off
   ai.think -= dt; ai.hitT += dt; ai.react -= dt; ai.throwT -= dt; ai.wallT -= dt;
   if (ai.think <= 0) { ai.think = rand(0.25, 0.45); think(game, f); }
   const t = ai.target && !ai.target.out ? ai.target : null;
@@ -143,7 +171,7 @@ export function updateNpc(game, f, dt) {
       if (!ai.perch) { ai.mode = 'hunt'; break; }
       if (f.slot === 2) game.selectSlot(f, 0);
       if (perched) { ai.wantYaw = ai.perch.yaw; ai.wantPitch = -0.1; break; }
-      const goal = game.world.nav ? game.world.nav(f.pos, ai.perch) : ai.perch;
+      const goal = route(game, f, ai.perch);
       const dx = goal.x - f.pos.x, dz = goal.z - f.pos.z, d = Math.hypot(dx, dz) || 1;
       wx = dx / d; wz = dz / d;
       break;
@@ -153,14 +181,14 @@ export function updateNpc(game, f, dt) {
       game.selectSlot(f, 1);
       const dx = t.pos.x - f.pos.x, dz = t.pos.z - f.pos.z, d = Math.hypot(dx, dz) || 1;
       ai.wantYaw = yawTo(dx, dz);
-      if (d > 1.4) { const gl = game.world.nav ? game.world.nav(f.pos, t.pos) : t.pos; const gx = gl.x - f.pos.x, gz = gl.z - f.pos.z, gd = Math.hypot(gx, gz) || 1; wx = gx / gd; wz = gz / gd; if (gl.via) ai.wantYaw = yawTo(gx, gz); }
+      if (d > 1.4) { const gl = route(game, f, t.pos); const gx = gl.x - f.pos.x, gz = gl.z - f.pos.z, gd = Math.hypot(gx, gz) || 1; wx = gx / gd; wz = gz / gd; if (gl.via) ai.wantYaw = yawTo(gx, gz); }
       if (d < CFG.icicleRange - 0.4 && f.swingT <= 0 && Math.abs(wrap(f.yaw - ai.wantYaw)) < 0.3) game.primary(f);
       break;
     }
     case 'gather': {
       if (f.busy) break;
       if (game.meleeOnly && !f.icicle && !game.world.onIce(f.pos.x, f.pos.z) && game.world.rinkInside) {   // Ice Rink: get onto the ice first
-        const ice = game.world.rinkInside(f.pos.x, f.pos.z), gl = game.world.nav(f.pos, ice);
+        const ice = game.world.rinkInside(f.pos.x, f.pos.z), gl = route(game, f, ice);
         const gx = gl.x - f.pos.x, gz = gl.z - f.pos.z, gd = Math.hypot(gx, gz) || 1;
         wx = gx / gd; wz = gz / gd; break;
       }
@@ -182,8 +210,9 @@ export function updateNpc(game, f, dt) {
       if (!ic || !ic.available || f.icicle) { ai.mode = 'gather'; break; }
       if (f.slot === 2) game.selectSlot(f, 1);
       const dx = ic.pos.x - f.pos.x, dz = ic.pos.z - f.pos.z, d = Math.hypot(dx, dz);
-      const via = game.world.nav && game.world.nav(f.pos, ic.pos);
-      if (via && via.via) { const vx = via.x - f.pos.x, vz = via.z - f.pos.z, vd = Math.hypot(vx, vz) || 1; wx = vx / vd; wz = vz / vd; ai.wantYaw = yawTo(vx, vz); break; }
+      const st = standSpot(game, ic), via = route(game, f, st);
+      if (via.none) { ai.mode = 'gather'; ai.goal = null; break; }       // no way to it from here
+      if (via && (via.via || (Math.hypot(st.x - f.pos.x, st.z - f.pos.z) > 0.4 && d > 0.9))) { const vx = via.x - f.pos.x, vz = via.z - f.pos.z, vd = Math.hypot(vx, vz) || 1; wx = vx / vd; wz = vz / vd; ai.wantYaw = yawTo(vx, vz); break; }
       if (d > 0.9) { wx = dx / d; wz = dz / d; ai.wantYaw = yawTo(dx, dz); break; }
       const dy = ic.pos.y - f.eye;
       ai.wantYaw = yawTo(dx, dz); ai.wantPitch = Math.atan2(dy, Math.max(0.05, d));
@@ -211,6 +240,12 @@ export function updateNpc(game, f, dt) {
       if (Math.abs(f.pitch + 0.95) < 0.1 && !game.secondary(f) && ++ai.fails > 3) ai.mode = 'gather';
       break;
     }
+    case 'goto': {                                     // test harness: walk to ai.testGoal and stay there
+      const g = ai.testGoal; if (!g) { ai.mode = 'hunt'; break; }
+      const gl = route(game, f, g), dx = gl.x - f.pos.x, dz = gl.z - f.pos.z, d = Math.hypot(dx, dz) || 1;
+      if (d > 0.5 || gl.via) { wx = dx / d; wz = dz / d; } else ai.testDone = true;
+      break;
+    }
     default: { // hunt
       let goal = t ? (ai.visible ? t.pos : ai.lastSeen || t.pos) : null;
       if (!goal) {
@@ -219,7 +254,7 @@ export function updateNpc(game, f, dt) {
         }
         goal = ai.wander;
       }
-      if (game.world.nav) goal = game.world.nav(f.pos, goal);        // maps with walls in rings: go round by the gates
+      goal = route(game, f, goal);
       const dx = goal.x - f.pos.x, dz = goal.z - f.pos.z, d = Math.hypot(dx, dz) || 1;
       if (d > 1.5 || goal.via) { wx = dx / d; wz = dz / d; }
       else if (t) ai.lastSeen = null;
@@ -235,6 +270,7 @@ export function updateNpc(game, f, dt) {
     ai.lastPos.copy(f.pos);
   }
   if (ai.side > 0) { ai.side -= dt; wx = ai.sideX; wz = ai.sideZ; }
+  else [wx, wz] = avoid(f, wx, wz, CFG.walk, game.fighters, { radius: CFG.radius, ignore: ai.mode === 'melee' ? t : null });
 
   // Face where we want to (or where we're walking), at a limited turn speed.
   let wantYaw = ai.wantYaw;

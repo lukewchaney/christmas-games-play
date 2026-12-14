@@ -9,6 +9,9 @@ import { PixelPass } from '../shared/pixel.js';
 import { skate } from '../shared/ice.js';
 import { TouchControls, isTouch } from '../shared/touch.js';
 import { initNpc, updateNpc, npcOnHit } from './npc.js';
+import { LayerNav } from '../shared/nav/grid.js';
+import { RecastNav } from '../shared/nav/recast.js';
+import { separate } from '../shared/nav/agent.js';
 
 export const CFG = {
   walk: 5.2, sprint: 8.0, crouchWalk: 2.4, accel: 38, airAccel: 9, jumpV: 5.4, gravity: 14,
@@ -186,6 +189,28 @@ export class SnowballGame {
       this.ghost.add(g);
     }
     this.ballGeo = new THREE.SphereGeometry(CFG.ballR, 10, 8);
+    this.setupNav();
+  }
+
+  // NPC walk map (shared/nav): a Recast navmesh (tested best here: tools/nav_compare.mjs, 2026-12-14), built when the
+  // game starts; if Recast can't load, the walk grid (grid.js) instead. ?nav=grid forces the grid (for comparing).
+  setupNav() {
+    const w = this.world, mode = this.navMode = new URLSearchParams(location.search).get('nav') === 'grid' ? 'grid' : 'recast';
+    this.nav = null; this.navReady = false;
+    // ice: slow and slippery, so walk round it when there's a way (the Ice Rink is all about the ice: no extra cost there)
+    const cost = (x, y, z) => w.onIce(x, z) && y < w.groundY(x, z) + 0.2 ? (this.meleeOnly ? 1 : 4) : 1;
+    const o = { half: w.half, radius: CFG.radius + 0.04, height: 1.75, climb: 0.42, cost };
+    const box = gr => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const b of gr) { x0 = Math.min(x0, b.min.x); z0 = Math.min(z0, b.min.z); x1 = Math.max(x1, b.max.x); z1 = Math.max(z1, b.max.z); } return [x0, z0, x1, z1]; };
+    w.onWalls = (kind, group) => {
+      const n = this.nav; if (!n) return;
+      if (n.rebuild) n.rebuild(...box(group));
+      else for (const b of group) kind === 'add' ? n.addBox(b, b) : n.removeBox(b);
+    };
+    const grid = () => { this.navMode = 'grid'; this.nav = new LayerNav(w, o); this.navReady = true; };
+    if (mode === 'recast') {
+      RecastNav.create(w, o).then(n => { if (this.world !== w) return; this.nav = n; for (const b of w.walls) n.addBox(b, b); this.navReady = true; })
+        .catch(e => { console.warn('Recast navmesh failed, using the walk grid', e); if (this.world === w) grid(); });
+    } else grid();
   }
 
   setupViewModel() {
@@ -724,6 +749,11 @@ export class SnowballGame {
       if (!f.isPlayer && live && this.state === 'play' && !f.out) updateNpc(this, f, dt);
       this.updateFighter(f, dt, live);
     }
+    // bodies never overlap: NPCs are pushed apart (the player and online players are only pushed against, never moved)
+    separate(this.fighters.filter(f => !f.out), CFG.radius, f => !f.isPlayer && !f.remote,
+      f => { for (let k = 0; k < 2; k++) this.world.collideCircle(f.pos, CFG.radius, f.pos.y + 0.38, f.pos.y + f.height); },   // (twice: wall corners)
+      f => f.ai && (f.ai.mode === 'goto' || f.ai.mode === 'hunt' || f.ai.mode === 'perch' || f.ai.mode === 'icicle') ? f.wish : null, dt,
+      (a, b) => !(a.ai && a.ai.target === b) && !(b.ai && b.ai.target === a));   // (squeeze only when travelling, never in a scuffle)
     if (this.online) this.online.tick(performance.now());
     this.updateProjectiles(dt);
     this.world.update(dt, this.time);

@@ -9,6 +9,8 @@ import { makeGloveArm } from '../shared/glove.js';
 import { PixelPass } from '../shared/pixel.js';
 import { buildMarket, HALF, treeR } from './build.js';
 import { NavGrid } from './nav.js';
+import { LayerNav } from '../shared/nav/grid.js';
+import { Follower, avoid, separate } from '../shared/nav/agent.js';
 import { ITEMS, makeHeld, makeNpcHeld } from './held.js';
 import { skate } from '../shared/ice.js';
 import { TouchControls, isTouch } from '../shared/touch.js';
@@ -174,6 +176,7 @@ export class MarketGame {
         path: null, goal: null, waitT: Math.random() * 3, animT: Math.random() * 6, stuckT: 0, lastD: 0, pose: 'idle' };
       this.shoppers.push(sh);
     }
+    this.setupWalk();
     // skaters going round the rink
     this.skaters = [];
     const rk = w.rink;
@@ -182,6 +185,82 @@ export class MarketGame {
       w.scene.add(P.root);
       this.skaters.push({ P, kid, a: i / 6 * Math.PI * 2 + Math.random() * 0.4, speed: (0.35 + Math.random() * 0.2) * (i % 4 === 3 ? -1 : 1), rx: rk.hx - 2 - Math.random() * 2.5, rz: rk.hz - 1.6 - Math.random() * 1.6, pos: new THREE.Vector3(), phase: Math.random() * 6 });
     }
+  }
+
+  // Shoppers' walk map (shared/nav/grid.js), separate from this.nav (the Scavenger Hunt places items with that one, the
+  // same on every screen online). The walk grid tested best here (tools/nav_compare.mjs, 2026-12-14: Recast's crowd
+  // left shoppers stuck behind people standing at stalls).
+  setupWalk() {
+    const w = this.world;
+    // body size: the coat is 0.31 m round (0.4 m to the arms), so people are kept 0.68 m apart (centre to centre)
+    const o = { half: HALF, radius: 0.38, flat: true, band: [0.25, 1.4], cost: (x, y, z) => w.onIce(x, z) ? Infinity : 1 };   // the rink is for the skaters
+    for (const sh of this.shoppers) { sh.fol = new Follower(); sh.claim = null; sh.target = null; }
+    this.walkNav = new LayerNav(w, o);
+  }
+  // Pick a goal nobody else has picked (no two shoppers heading for the same spot) on walkable ground.
+  pickFreeGoal(sh) {
+    let g = null;
+    for (let t = 0; t < 12; t++) {
+      g = this.pickGoal(sh);
+      const [x, z] = g;
+      if (this.walkNav.free(x, z, 0) && !this.shoppers.some(o => o !== sh && o.claim && Math.hypot(o.claim.x - x, o.claim.z - z) < 0.95)) break;
+      g = null;
+    }
+    return g;
+  }
+  // Shoppers on the shared walk map: walk the planned way, step round people, never stand inside each other.
+  updateShoppersNav(dt) {
+    const p = this.player, all = [...this.shoppers, p];
+    for (const sh of this.shoppers) {
+      if (sh.waitT > 0) {
+        sh.waitT -= dt;
+        sh.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
+        if (sh.faceYaw != null) sh.yaw += (((sh.faceYaw - sh.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 4);
+        if (sh.waitT <= 0) {
+          const g = this.pickFreeGoal(sh);
+          if (!g) { sh.waitT = 1; continue; }
+          const [x, z, face, wait, pose] = g;
+          sh.claim = { x, z }; sh.target = { x, y: 0, z }; sh.goal = { face, wait, pose }; sh.pose = 'walk'; sh.fol.reset();
+          sh.walkT = 0; sh.bestD = Infinity; sh.bestT = 0;
+        }
+        continue;
+      }
+      if (!sh.target) { sh.waitT = 0.5; continue; }
+      sh.walkT += dt;
+      const T = sh.target, d = Math.hypot(T.x - sh.pos.x, T.z - sh.pos.z);
+      if (d < sh.bestD - 0.25) { sh.bestD = d; sh.bestT = sh.walkT; }
+      const arrive = () => { sh.target = null; sh.waitT = sh.goal.wait; sh.faceYaw = sh.goal.face; sh.pose = sh.goal.pose; };
+      // there (or nearly, with someone already standing on the spot), or given up after 12 s without getting closer
+      if (d < 0.5 || (d < 1.0 && this.shoppers.some(o => o !== sh && o.waitT > 0 && Math.hypot(o.pos.x - T.x, o.pos.z - T.z) < 0.6))) { arrive(); continue; }
+      if (sh.walkT - sh.bestT > (d < 1.5 ? 4 : 12)) { sh.goal.wait = 0.5; arrive(); continue; }
+      const wp = sh.fol.next(this.walkNav, sh.pos, T, this.time);
+      if (wp.none) { sh.goal.wait = 1; arrive(); continue; }
+      const wx = wp.x - sh.pos.x, wz = wp.z - sh.pos.z, wl = Math.hypot(wx, wz) || 1;
+      const slow = !wp.via && wl < 1 ? Math.max(0.35, wl) : 1;
+      const [ax, az] = avoid(sh, wx / wl, wz / wl, sh.speed, all, { radius: 0.34 });
+      sh.wish = { x: ax, z: az };
+      sh.vel.x += (ax * sh.speed * slow - sh.vel.x) * Math.min(1, dt * 5); sh.vel.z += (az * sh.speed * slow - sh.vel.z) * Math.min(1, dt * 5);
+    }
+    for (const sh of this.shoppers) { if (sh.waitT > 0) sh.wish = null; sh.pos.x += sh.vel.x * dt; sh.pos.z += sh.vel.z * dt; }
+    // nobody stands inside anybody (the player isn't moved: shoppers step out of the way)
+    separate(all, 0.34, o => o !== p, o => this.world.collideCircle(o.pos, 0.28, 0.4, 1.7), o => o === p ? null : o.wish, dt);
+    for (const sh of this.shoppers) this.world.collideCircle(sh.pos, 0.28, 0.4, 1.7);
+    for (const sh of this.shoppers) {
+      if (sh.waitT <= 0 && Math.hypot(sh.vel.x, sh.vel.z) > 0.15) sh.yaw += (((Math.atan2(-sh.vel.x, -sh.vel.z) - sh.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 6);
+      this.animShopper(sh);
+    }
+  }
+  animShopper(sh) {
+    const P = sh.P;
+    P.root.position.copy(sh.pos); P.root.rotation.y = sh.yaw;
+    const sp = Math.hypot(sh.vel.x, sh.vel.z);
+    sh.animT += this.lastDt * sp * (sh.kid ? 4 : 3.2);
+    const sw = Math.sin(sh.animT) * Math.min(1, sp / 1.2) * 0.55;
+    P.legL.rotation.x = sw; P.legR.rotation.x = -sw;
+    P.armL.rotation.x = -sw * 0.7; P.armR.rotation.x = sh.held ? 0.55 : sw * 0.7; P.armL.rotation.z = P.armR.rotation.z = 0;
+    if (sh.waitT > 0 && sh.pose === 'warm') { P.armL.rotation.x = P.armR.rotation.x = 1.25; P.armL.rotation.z = -0.25; P.armR.rotation.z = 0.25; }
+    if (sh.waitT > 0 && sh.pose === 'browse') P.upper.rotation.x = 0.12; else P.upper.rotation.x = 0;
+    P.hips.position.y = 0.8 + Math.abs(Math.sin(sh.animT)) * 0.03 * Math.min(1, sp);
   }
 
   // Somewhere for a shopper to go: [x, z, face yaw or null, wait seconds, pose].
@@ -552,45 +631,8 @@ export class MarketGame {
       P.armL.rotation.z = -0.5; P.armR.rotation.z = 0.5; P.upper.rotation.x = 0.25; P.upper.rotation.z = k2 * 0.08;
     }
     // shoppers
-    for (const sh of this.shoppers) {
-      const P = sh.P;
-      if (sh.waitT > 0) {
-        sh.waitT -= dt;
-        sh.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
-        if (sh.faceYaw != null) sh.yaw += (((sh.faceYaw - sh.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 4);
-        if (sh.waitT <= 0) {
-          const [x, z, face, wait, pose] = this.pickGoal(sh);
-          sh.path = this.nav.path(sh.pos.x, sh.pos.z, x, z);
-          if (!sh.path) { sh.waitT = 1; continue; }
-          sh.goal = { face, wait, pose }; sh.pose = 'walk'; sh.stuckT = 0;
-        }
-      } else if (sh.path) {
-        const wp = sh.path[0], dx = wp.x - sh.pos.x, dz = wp.z - sh.pos.z, d = Math.hypot(dx, dz);
-        if (d < 0.35) {
-          sh.path.shift();
-          if (!sh.path.length) { sh.path = null; sh.waitT = sh.goal.wait; sh.faceYaw = sh.goal.face; sh.pose = sh.goal.pose; }
-        } else {
-          sh.vel.x += (dx / d * sh.speed - sh.vel.x) * Math.min(1, dt * 5); sh.vel.z += (dz / d * sh.speed - sh.vel.z) * Math.min(1, dt * 5);
-          sh.yaw += (((Math.atan2(-sh.vel.x, -sh.vel.z) - sh.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 6);
-          sh.stuckT += dt;
-          if (sh.stuckT > 1.5) { if (sh.lastD - d < 0.3) { sh.path = this.nav.path(sh.pos.x, sh.pos.z, sh.path[sh.path.length - 1].x, sh.path[sh.path.length - 1].z) || null; if (!sh.path) { sh.waitT = 0.5; sh.faceYaw = null; } } sh.stuckT = 0; sh.lastD = d; }
-        }
-      } else sh.waitT = 0.5;
-      sh.pos.x += sh.vel.x * dt; sh.pos.z += sh.vel.z * dt;
-      for (const o of this.shoppers) if (o !== sh) this.pushApart(sh.pos, o.pos, 0.6, 0.5);
-      this.pushApart(sh.pos, p.pos, 0.62, 0.6);
-      this.world.collideCircle(sh.pos, 0.28, 0.4, 1.7);
-      // animate
-      P.root.position.copy(sh.pos); P.root.rotation.y = sh.yaw;
-      const sp = Math.hypot(sh.vel.x, sh.vel.z);
-      sh.animT += dt * sp * (sh.kid ? 4 : 3.2);
-      const sw = Math.sin(sh.animT) * Math.min(1, sp / 1.2) * 0.55;
-      P.legL.rotation.x = sw; P.legR.rotation.x = -sw;
-      P.armL.rotation.x = -sw * 0.7; P.armR.rotation.x = sh.held ? 0.55 : sw * 0.7; P.armL.rotation.z = P.armR.rotation.z = 0;
-      if (sh.waitT > 0 && sh.pose === 'warm') { P.armL.rotation.x = P.armR.rotation.x = 1.25; P.armL.rotation.z = -0.25; P.armR.rotation.z = 0.25; }
-      if (sh.waitT > 0 && sh.pose === 'browse') P.upper.rotation.x = 0.12; else P.upper.rotation.x = 0;
-      P.hips.position.y = 0.8 + Math.abs(Math.sin(sh.animT)) * 0.03 * Math.min(1, sp);
-    }
+    this.lastDt = dt;
+    this.updateShoppersNav(dt);
   }
 
   // ---------- drawing ----------
