@@ -26,7 +26,7 @@ function mergeStatic(scene) {
   const groups = new Map();
   scene.traverse(o => {
     if (!o.isMesh || o.isInstancedMesh) return;
-    for (let p = o; p; p = p.parent) if (p.userData.dynamic) return;
+    for (let p = o; p; p = p.parent) if (p.userData.dynamic || !p.visible) return;   // hidden parts stay hidden (merging used to show them again)
     const m = o.material;
     if (Array.isArray(m) || !m.isMeshStandardMaterial || m.transparent || o.matrixWorld.determinant() < 0) return;
     const key = m.uuid + (o.castShadow ? 'c' : '') + (o.receiveShadow ? 'r' : '');

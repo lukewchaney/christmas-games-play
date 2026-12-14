@@ -301,7 +301,7 @@ export function nativity(w) {
   // Mary, Joseph, shepherds and the wise men (simple robed figures), the animals
   const robe = (o) => {
     const P = makePerson({ coat: o.coat, hat: o.hood, scarf: o.hood, skin: o.skin ?? 0xd8a878, pants: o.coat });
-    const skirt = at(new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.34, 0.85, 10), smat(o.coat, { roughness: 0.9 })), 0, 0.42, 0); P.root.add(skirt);
+    const skirt = at(new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.34, 0.85, 10), smat(o.coat, { roughness: 0.9 })), 0, 0.42, 0); P.root.add(skirt); P.skirt = skirt; P.robeM = skirt.material;
     const hood = at(new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.6), smat(o.hood, { roughness: 0.9 })), 0, 0.02, 0.02); P.head.add(hood);
     if (o.crown) P.head.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.12, 8, 1, true), w.m.gold), 0, 0.2, 0));
     if (o.beard) P.head.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), smat(o.beard)), 0, -0.1, -0.08));
@@ -311,8 +311,16 @@ export function nativity(w) {
   };
   const place = (P, x, z, faceX, faceZ, kneel = false) => {
     P.root.position.set(x, kneel ? -0.38 : 0, z); P.root.rotation.y = Math.atan2(-(faceX - x), -(faceZ - z));
-    if (kneel) {               // knees on the straw, shins tucked back under the robe, hands together, looking down at the baby
-      P.legL.rotation.x = P.legR.rotation.x = 1.25; P.upper.rotation.x = 0.12;
+    if (kneel) {               // kneeling on the straw: a short robe to the ground, knees forward under it, hands together, looking down at the baby
+      // (the legs are hidden: one-piece legs can't bend at the knee, and swinging them forward left the standing skirt
+      // sticking out behind like a cone)
+      P.root.position.y = -0.35; P.legL.visible = P.legR.visible = false; P.root.remove(P.skirt);
+      P.root.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.36, 0.5, 10), P.robeM), 0, 0.6, 0.04));     // hips to the ground
+      for (const sx of [-1, 1]) {                                                                                     // thighs, knees forward
+        const th = at(new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.3, 4, 10), P.robeM), sx * 0.12, 0.49, -0.2);
+        th.rotation.x = Math.PI / 2; th.castShadow = true; P.root.add(th);
+      }
+      P.upper.rotation.x = 0.12;
       P.armL.rotation.x = P.armR.rotation.x = 1.15; P.armL.rotation.z = -0.42; P.armR.rotation.z = 0.42;
       P.head.rotation.x = 0.35;
     }
