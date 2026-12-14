@@ -680,7 +680,8 @@ function buildFort(w) {
   // Inside one ring the way can still be blocked: by the keep (inner ward), by the inner wall and its corner towers (outer
   // bailey) or by the whole castle (outside). Then go round by the nearest free corner of that square.
   // KB = half-size of the square in the way, C = where its corner waypoints are.
-  const squares = [{ KB: O + 0.3, C: 29.5 }, { KB: I + 1.4, C: 15.2 }, { KB: K + 0.7, C: K + 1.3 }];
+  const squares = [{ KB: O + 0.3, C: 34 },   // (outside: corners past the moat, off the ice; at 29.5 NPCs slid back and forth over the icy corner)
+                   { KB: I + 1.4, C: 15.2 }, { KB: K + 0.7, C: K + 1.3 }];
   const crosses = (p, q, KB) => {                                     // does the segment p -> q pass through the square?
     let t0 = 0, t1 = 1;
     for (const [o, d] of [[p.x, q.x - p.x], [p.z, q.z - p.z]]) {
