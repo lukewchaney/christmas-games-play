@@ -17,7 +17,7 @@ export const TRACKS = [
   { id: 'bunny', name: 'Bunny Hill', blurb: 'Short and gentle: a few trees and snowmen, one ravine with a wide bridge.', seed: 11, L: 620, trees: 0.6, snowmen: 1.2, rocks: 0.3, cottages: 0.2, ravines: 1, bridgeW: 4.4, ice: 0.5 },
   { id: 'pines', name: 'Pine Forest', blurb: 'Weave through a thick pine forest and rocks. Two ravines.', seed: 27, L: 880, trees: 2.6, snowmen: 0.5, rocks: 0.8, cottages: 0.2, ravines: 2, bridgeW: 3.4, ice: 0.6, sideTrees: 2.2 },
   { id: 'village', name: 'Cottage Run', blurb: 'Down through a hillside village: cottages everywhere, snowmen and fences of trees.', seed: 53, L: 940, trees: 0.8, snowmen: 1.0, rocks: 0.4, cottages: 1.7, ravines: 2, bridgeW: 3.4, ice: 0.6, sideHouses: true },
-  { id: 'ridge', name: 'Ravine Ridge', blurb: 'The long one: four ravines, narrow bridges and big jumps.', seed: 91, L: 1180, trees: 1.1, snowmen: 0.6, rocks: 1.0, cottages: 0.4, ravines: 4, bridgeW: 3.0, ice: 0.7 },
+  { id: 'ridge', name: 'Ravine Ridge', blurb: 'The long one: seven ravines, narrow bridges and big jumps.', seed: 91, L: 1180, trees: 1.1, snowmen: 0.6, rocks: 1.0, cottages: 0.4, ravines: 7, bridgeW: 3.0, ice: 0.7 },
   { id: 'trestle', name: 'Trestle Heights', blurb: 'Wooden runs on stilts climb above the hill and over the ravines. Stay on top, and grab the ice.', seed: 137, L: 1060, trees: 1.3, snowmen: 0.5, rocks: 0.8, cottages: 0.3, ravines: 3, bridgeW: 3.0, ice: 1.0, paths: 5 },
 ];
 

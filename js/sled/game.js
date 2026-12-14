@@ -20,6 +20,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`; };
 export const fmtTime = fmt;
 if (localStorage.getItem('sled_tracks_v') !== '3') { localStorage.removeItem('sled_best'); for (const id of ['bunny', 'pines', 'village', 'ridge', 'trestle']) localStorage.removeItem('sled_ghost_' + id); localStorage.setItem('sled_tracks_v', '3'); }   // tracks changed (longer, then ice + more obstacles): old times don't compare
+// Ravine Ridge went from 4 to 7 ravines (2026-12-14): its layout changed, so only its best time + ghost go
+if (localStorage.getItem('sled_ridge_v') !== '2') { try { const b = JSON.parse(localStorage.getItem('sled_best') || '{}'); delete b.ridge; localStorage.setItem('sled_best', JSON.stringify(b)); } catch {} localStorage.removeItem('sled_ghost_ridge'); localStorage.setItem('sled_ridge_v', '2'); }
 export const bestTimes = () => { try { return JSON.parse(localStorage.getItem('sled_best') || '{}'); } catch { return {}; } };
 const loadGhost = id => { try { return JSON.parse(localStorage.getItem('sled_ghost_' + id) || 'null'); } catch { return null; } };
 
