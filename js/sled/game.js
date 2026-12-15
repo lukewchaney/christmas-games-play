@@ -459,13 +459,20 @@ export class SledGame {
   // ---------- loop ----------
   frame = now => {
     this.raf = requestAnimationFrame(this.frame);
-    const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
-    if (!this.paused) this.update(dt);
+    const real = (now - this.last) / 1000, dt = Math.min(0.05, real); this.last = now;
+    // Online, a slow frame is run as several normal steps so a slower machine keeps real time (with one capped step it
+    // raced in slow motion and fell behind everyone else). Capped at 0.25 s (a stalled tab doesn't teleport).
+    if (!this.paused) {
+      if (this.opts.startAt !== undefined) { let left = Math.min(real, 0.25); while (left > 1e-4) { const s = Math.min(0.05, left); this.update(s); left -= s; } }
+      else this.update(dt);
+    }
     this.render(dt);
   };
   update(dt) {
     this.time += dt;
     this.raceT += dt;
+    // online: the countdown runs on the shared start moment (opts.startAt, see main.js), so every screen says GO together
+    if (this.state === 'count' && this.opts.startAt !== undefined) this.raceT = (performance.now() - this.opts.startAt) / 1000;
     if (this.state === 'count') {
       const c = Math.ceil(-this.raceT);
       if (c !== this.lastCount && c >= 1 && c <= 3) { this.lastCount = c; Sfx.play('count'); }

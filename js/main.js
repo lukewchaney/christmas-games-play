@@ -270,7 +270,9 @@ net.on.error = msg => { $('sl-net-status').textContent = msg; };
 net.on.track = id => { if (TRACKS.some(t => t.id === id)) { sled.track = id; if (!$('sl-lobby').classList.contains('hidden')) renderSledLobby(); } };
 // the host's computer sledders + their skill ride along with its Ready (its browser runs them)
 function sledOpts() { return { bots: sled.onlineBots, difficulty: sled.difficulty, botHost: net.id }; }
-net.on.start = m => launchSled('online', { ...((m && m.opts) || {}), order: (m && m.order) || [] });
+// startAt: everyone's GO is the same moment (the server's start message arrives at about the same time everywhere and
+// says "in" seconds), not "3.2 s after this screen finished building the track" (slower machines started late)
+net.on.start = m => { const startAt = performance.now() + ((m && +m.in) || 4) * 1000; launchSled('online', { ...((m && m.opts) || {}), order: (m && m.order) || [], startAt }); };
 $('sl-back').onclick = () => { Sfx.play('click'); show('hub'); };
 $('sl-start').onclick = () => { Sfx.play('click'); if (sled.mode === 'online') { if (net.status === 'online') net.ready(!net.meReady, net.isHost ? sledOpts() : null); } else launchSled(); };
 // online: o = the host's options from the start message (none when you just go again on your own: no computer sledders then)
@@ -280,7 +282,7 @@ function launchSled(mode = sled.mode, o = {}) {
   Music.setVolume(0.14);
   document.body.classList.toggle('touch-on', isTouch());
   const diff = mode === 'online' && ['easy', 'normal', 'hard'].includes(o.difficulty) ? o.difficulty : sled.difficulty;
-  game = new SledGame({ track: sled.track, mode, bots: sled.bots, onlineBots: +o.bots || 0, botHost: o.botHost ?? null, order: Array.isArray(o.order) ? o.order : [], difficulty: diff, pixelLines: settings.pixelLines, net: mode === 'online' ? net : null, onAgain: () => launchSled(mode) });
+  game = new SledGame({ track: sled.track, mode, startAt: mode === 'online' ? o.startAt : undefined, bots: sled.bots, onlineBots: +o.bots || 0, botHost: o.botHost ?? null, order: Array.isArray(o.order) ? o.order : [], difficulty: diff, pixelLines: settings.pixelLines, net: mode === 'online' ? net : null, onAgain: () => launchSled(mode) });
   window.__game = game;
   game.setPaused(false);
 }
