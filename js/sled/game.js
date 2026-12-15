@@ -154,7 +154,9 @@ export class SledGame {
     }
     if (mode === 'ghost') {
       this.ghostData = loadGhost(this.T.id);
-      if (this.ghostData) { this.ghost = this.racer({ x: 0, color: '#bfe0ff', name: 'Your best', ghost: true }); this.ghost.model.root.visible = true; }
+      // in this.racers so render() moves its model (it was left out: the replay updated G.x/z but the model never moved);
+      // every racers loop skips r.ghost for physics, bumps, results and getting off
+      if (this.ghostData) { this.ghost = this.racer({ x: 0, color: '#bfe0ff', name: 'Your best', ghost: true }); this.ghost.model.root.visible = true; this.racers.push(this.ghost); }
     }
     this.recording = []; this.recT = 0;
     this.remotes = new Map();
