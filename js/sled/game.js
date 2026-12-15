@@ -17,6 +17,10 @@ const ICE = { time: 1.6, push: 4, over: 3, grip: 0.65 };    // an ice patch: a s
 const COLORS = ['#c0392b', '#2f6fd0', '#2e8b57', '#8e44ad', '#e67e22', '#16a085', '#d4ac0d', '#c2185b'];
 const NAMES = ['Holly', 'Jasper', 'Noelle', 'Rudy', 'Ivy', 'Frost', 'Clara', 'Nick'];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Start places: k = 0 in the middle, then alternating left / right 2.6 m apart; past 11 a second row behind the line.
+// Online, k = your place in the server's player list (the same on every screen), the computer sledders after the people.
+const startSpot = k => { const row = Math.floor(k / 11), c = k % 11; return { x: c === 0 ? 0 : (c % 2 ? -1 : 1) * Math.ceil(c / 2) * 2.6, z: 1.5 + row * 3 }; };
+const BUMP = { w: 0.78, l: 1.35, kick: 1.6, keep: 0.6 };   // sled footprint for bumping (side by side / nose to tail), sideways kick, speed kept by the one behind
 const fmt = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`; };
 export const fmtTime = fmt;
 if (localStorage.getItem('sled_tracks_v') !== '3') { localStorage.removeItem('sled_best'); for (const id of ['bunny', 'pines', 'village', 'ridge', 'trestle']) localStorage.removeItem('sled_ghost_' + id); localStorage.setItem('sled_tracks_v', '3'); }   // tracks changed (longer, then ice + more obstacles): old times don't compare
@@ -123,7 +127,9 @@ export class SledGame {
   setupRacers() {
     const mode = this.opts.mode || 'race';
     this.racers = [];
-    this.player = this.racer({ x: 0, color: '#c0392b', name: 'You', isPlayer: true });
+    const order = this.opts.mode === 'online' && this.opts.net ? (this.opts.order || []) : [];
+    const me = Math.max(0, order.indexOf(this.opts.net && this.opts.net.id)), nPeople = Math.max(1, order.length);
+    this.player = this.racer({ ...startSpot(me), color: '#c0392b', name: 'You', isPlayer: true });
     // wind streaks round your sled: they build up while you draft and rush past during the boost
     const wind = this.wind = new THREE.Group(); this.player.model.root.add(wind);
     this.windM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false });
@@ -141,12 +147,11 @@ export class SledGame {
     this.runBots = !online || this.opts.botHost === this.opts.net.id;
     this.bots = [];
     for (let i = 0; i < nBots; i++) {
-      const side = i % 2 ? 1 : -1, lane = side * (2.6 + Math.floor(i / 2) * 2.6);
+      const sp = startSpot(nPeople + i), lane = sp.x;
       const skill = { easy: 0.55, normal: 0.75, hard: 0.92 }[this.opts.difficulty || 'normal'] + (Math.random() - 0.5) * 0.12;
-      const b = this.racer({ x: lane, color: COLORS[(i + 1) % COLORS.length], name: NAMES[i], ...(this.runBots ? { bot: { skill, lane, target: lane, jitter: 0, think: 0 } } : { remote: true }) });
+      const b = this.racer({ x: lane, z: sp.z, color: COLORS[(i + 1) % COLORS.length], name: NAMES[i], ...(this.runBots ? { bot: { skill, lane, target: lane, jitter: 0, think: 0 } } : { remote: true }) });
       this.racers.push(b); this.bots.push(b);
     }
-    if (mode === 'race') this.player.x = 0;
     if (mode === 'ghost') {
       this.ghostData = loadGhost(this.T.id);
       if (this.ghostData) { this.ghost = this.racer({ x: 0, color: '#bfe0ff', name: 'Your best', ghost: true }); this.ghost.model.root.visible = true; }
@@ -330,6 +335,7 @@ export class SledGame {
       r.speed = ns > cap ? Math.max(cap, Math.min(ns, r.speed - 3 * dt)) : ns;     // over the cap (a draft ended): ease back down
     } else r.speed = Math.max(0, r.speed - S.drag * r.speed * r.speed * dt);
     r.x += Math.sin(r.heading) * r.speed * dt; r.z -= Math.cos(r.heading) * r.speed * dt;
+    if (r.kickX) { r.x += r.kickX * dt; r.kickX *= Math.exp(-5 * dt); if (Math.abs(r.kickX) < 0.05) r.kickX = 0; }   // knocked sideways by a bump
     // snow banks at the sides
     if (Math.abs(r.x) > HALFW - 0.7) { r.x = Math.sign(r.x) * (HALFW - 0.7); r.speed *= 1 - 1.6 * dt; if (Math.sign(r.heading) === Math.sign(r.x)) r.heading *= -0.3; }
     // ramps and jumps
@@ -472,13 +478,7 @@ export class SledGame {
       r.lastInp = inp;
       this.step(r, inp, dt);
     }
-    // sleds bump each other
-    for (let i = 0; i < this.racers.length; i++) for (let j = i + 1; j < this.racers.length; j++) {
-      const a = this.racers[i], b = this.racers[j];
-      if (a.ghost || b.ghost || a.remote || b.remote) continue;
-      const dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz);
-      if (d < 1.0 && d > 1e-4 && Math.abs(a.h - b.h) < 0.8) { const k = (1.0 - d) / 2; a.x += dx / d * k; a.z += dz / d * k; b.x -= dx / d * k; b.z -= dz / d * k; }
-    }
+    this.bumpSleds(dt);
     // record the player for the ghost
     const p = this.player;
     if (going && !p.finish) { this.recT -= dt; if (this.recT <= 0) { this.recT = 0.1; this.recording.push([+this.raceT.toFixed(2), +p.x.toFixed(2), +p.z.toFixed(2), +p.h.toFixed(2), +p.heading.toFixed(3)]); } }
@@ -501,6 +501,47 @@ export class SledGame {
     if (Math.floor(this.time * 3) !== Math.floor((this.time - dt) * 3)) for (const l of this.lights) twinkleLights(l, this.time);
     // spray from moving sleds
     for (const r of this.racers) if (!r.ghost && r.state === 'go' && r.speed > 6 && Math.random() < dt * r.speed * 1.2) this.puff(r, 1, true);
+  }
+
+  // Sleds bump each other: side by side they knock each other sideways, nose to tail the one behind loses speed and
+  // shoves the one in front on. Everyone, online too: this screen moves only its own sleds (you, and the computer
+  // sledders if it runs them); the other players' screens do the same for theirs, so both sides of a bump happen.
+  bumpSleds(dt) {
+    const R = this.racers, live = r => !r.ghost && !r.off && r.state !== 'done' && r.state !== 'fall';
+    for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) {
+      const a = R[i], b = R[j];
+      if (!live(a) || !live(b) || (a.remote && b.remote) || Math.abs(a.h - b.h) > 0.8) continue;
+      const dx = a.x - b.x, dz = a.z - b.z, px = BUMP.w - Math.abs(dx), pz = BUMP.l - Math.abs(dz);
+      if (px <= 0 || pz <= 0) continue;
+      const sa = a.remote ? 0 : b.remote ? 1 : 0.5, sb = 1 - sa;            // who gets moved (only sleds this screen runs)
+      if (px * BUMP.l < pz * BUMP.w) {                                     // side by side: apart sideways, and a knock
+        const s = dx === 0 ? (i % 2 ? 1 : -1) : Math.sign(dx);
+        a.x += s * px * sa; b.x -= s * px * sb;
+        const va = Math.sin(a.heading) * a.speed + (a.kickX || 0), vb = Math.sin(b.heading) * b.speed + (b.kickX || 0), closing = (vb - va) * s;
+        if (closing > 0.2) {
+          const k = Math.max(BUMP.kick, closing * 0.7);
+          if (sa) { a.kickX = (a.kickX || 0) + s * k; a.heading *= 0.6; }
+          if (sb) { b.kickX = (b.kickX || 0) - s * k; b.heading *= 0.6; }
+          this.bumped(a, b, closing);
+        }
+      } else {                                                              // nose to tail
+        const s = Math.sign(dz) || 1;                                       // s > 0: a is behind (further up the hill)
+        a.z += s * pz * sa; b.z -= s * pz * sb;
+        const back = s > 0 ? a : b, front = s > 0 ? b : a, closing = back.speed - front.speed;
+        if (closing > 0.3) {
+          if (!back.remote) back.speed = Math.max(0, back.speed - closing * BUMP.keep);
+          if (!front.remote) front.speed += closing * 0.35;
+          this.bumped(a, b, closing);
+        }
+      }
+    }
+  }
+  bumped(a, b, closing) {
+    if (a.bumpT > this.time || b.bumpT > this.time) return;               // one thud per bump, not one a frame
+    a.bumpT = b.bumpT = this.time + 0.35;
+    const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, h: (a.h + b.h) / 2 };
+    this.puff(mid, 4 + Math.min(8, Math.round(closing * 2)));
+    if (a.isPlayer || b.isPlayer) { Sfx.play('thud', Math.min(0.6, 0.25 + closing * 0.05)); this.shake = Math.max(this.shake || 0, Math.min(0.25, 0.05 + closing * 0.02)); }   // (a softer crash thud, a small shake)
   }
 
   puff(r, n, trail = false) {
